@@ -38,6 +38,8 @@ export const sfx = {
   throw() { noise(0.35, 0.35, 1800, 1.5, 'bandpass'); tone(300, 700, 0.3, 0.06, 'sine'); },
   beep() { tone(700, 700, 0.09, 0.22, 'square'); }, go() { tone(1100, 1100, 0.35, 0.25, 'square'); },
   charge() { tone(200, 900, 0.8, 0.12, 'sawtooth'); },
+  clank() { tone(2100, 1500, 0.09, 0.22, 'triangle'); noise(0.05, 0.3, 5000, 4, 'bandpass'); },
+  dive() { tone(300, 1700, 1.4, 0.2, 'sawtooth'); [0, 0.25, 0.5, 0.75].forEach((t) => tone(1400, 1400, 0.08, 0.16, 'square', t)); },
   heart() { tone(62, 40, 0.16, 0.9, 'sine'); tone(110, 50, 0.07, 0.25, 'triangle'); tone(56, 36, 0.18, 0.7, 'sine', 0.2); },
   low() { tone(980, 980, 0.04, 0.16, 'square'); },
   tap() { tone(520, 420, 0.03, 0.08, 'triangle'); },

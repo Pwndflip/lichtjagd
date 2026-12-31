@@ -1,0 +1,17 @@
+// Einzelspieler: Schild, Rammdrohne, Treffer mit Richtung, Ansagen, Rangpunkte
+import { chromium } from '/opt/node22/lib/node_modules/playwright/index.mjs'; import { serve } from './server.mjs';
+const stop = await serve(), b = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const p = await (await b.newContext({ viewport: { width: 844, height: 390 }, permissions: ['camera'], locale: process.argv[2] || 'de' })).newPage(), errs = []; p.on('pageerror', (e) => errs.push(e.message));
+const ok = (n, v, x = '') => console.log(v ? 'OK  ' : 'FEHLER', n, x), ev = (f) => p.evaluate(f), sleep = (t) => p.waitForTimeout(t);
+await p.goto('http://localhost:8099/'); await p.click('.btn.line'); await p.waitForFunction(() => LJ.scene.drones.length > 0, null, { timeout: 15000 });
+const tap = async () => { await p.dispatchEvent('.fire', 'pointerdown', { pointerId: 1 }); await sleep(120); await p.dispatchEvent('.fire', 'pointerup', { pointerId: 1 }); };
+await ev(() => { LJ.scene.clear(); LJ.G.wave = 3; LJ.G.calm = 0; }); await p.waitForFunction(() => LJ.G.wave === 4 && LJ.scene.drones.length === 5); await sleep(400);
+ok('Welle 4 mit Schild und Rammdrohne', await ev(() => ['shield', 'ram'].every((k) => LJ.scene.drones.some((d) => d.kind === k)))); await p.screenshot({ path: '/tmp/shots/solo-w4.png' });
+// Schilddrohne genau vor die Kamera
+const only = (k) => p.evaluate((k) => { const s = LJ.scene, d = s.drones.find((x) => x.kind === k); for (const x of [...s.drones]) if (x !== d) { s.world.remove(x.g); } s.drones = [d]; Object.assign(d, { a: 0, el: 0, sp: 0, dist: 3, t: 0, charge: -60 }); d.hp = 900; window.D = d; }, k);
+await ev(() => { window.keep = LJ.scene.drones.slice(); }); await only('shield'); await sleep(500); await tap(); await sleep(150); ok('Schild hält', await ev(() => D.hp === 900)); await p.screenshot({ path: '/tmp/shots/solo-schild.png' });
+await ev(() => { D.charge = 0.1; D.t = 0; }); await sleep(500); await tap(); await sleep(100); ok('offen beim Zielen, Treffer zählt', await ev(() => D.hp < 900)); await sleep(2800); ok('Treffer kostet Leben', await ev(() => LJ.G.hp < 500), await ev(() => LJ.G.hp));
+await ev(() => { LJ.G.hp = 500; const s = LJ.scene; s.world.remove(D.g); s.drones = keep.filter((d) => d.kind === 'ram'); window.D = s.drones[0]; D.g.visible = true; s.world.add(D.g); Object.assign(D, { a: -Math.PI / 2, el: 0, sp: 0, dist: 3, charge: 0.9 }); }); await sleep(700); ok('stürzt zu', await ev(() => D.dive && D.dist < 3)); await p.waitForFunction(() => LJ.G.hp < 500, null, { timeout: 6000 }).catch(() => {});
+ok('Ramme trifft, Bogen zeigt nach rechts', await ev(() => LJ.G.hp < 500 && !LJ.scene.drones.includes(D) && Math.round(LJ.G.dir) === 90), await ev(() => LJ.G.dir)); await p.screenshot({ path: '/tmp/shots/solo-treffer.png' });
+await ev(() => { LJ.G.hp = 1; LJ.G.score = 1900; const s = LJ.scene; s.clear(); s.drone({ hp: 99, dmg: 40 }).charge = 1.7; }); await p.waitForSelector('.rank', { timeout: 8000 }); await p.screenshot({ path: '/tmp/shots/solo-ende.png' });
+ok('Rangpunkte', await ev(() => LJ.stats.list()[0]?.[1].solo === 9), await p.textContent('.rank .note')); console.log('Ansagen', await ev(() => LJ.said), 'Ohne Übersetzung:', await ev(() => [...LJ.missing]), errs.length ? 'FEHLER ' + errs : ''); await b.close(); stop(); process.exit(0);

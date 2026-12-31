@@ -61,8 +61,8 @@ export const scene = {
   drag(dx, dy) { if (this.sensor) return; this.look.x -= dx * 0.004; this.look.y = Math.max(-1.3, Math.min(1.3, this.look.y - dy * 0.004)); this.q.setFromEuler(new THREE.Euler(this.look.y, this.look.x, 0, 'YXZ')); },
   // --- Drohnen ---
   drone(o) {
-    const g = new THREE.Group(), boss = o.boss, c = boss ? '#ff3b30' : o.fast ? '#ffd23f' : '#ff5a1f';
-    const shell = mat(boss ? '#2c2f35' : '#dfe3e6', 0.35, 0.35), dark = mat('#1c1f23', 0.5, 0.5), eye = mat(c, 0.3, 0, c);
+    const g = new THREE.Group(), boss = o.boss, c = boss ? '#ff3b30' : o.kind === 'shield' ? '#3ec6ff' : o.kind === 'ram' ? '#ff2020' : o.fast ? '#ffd23f' : '#ff5a1f';
+    const shell = mat(boss ? '#2c2f35' : o.kind === 'ram' ? '#8c1d18' : '#dfe3e6', 0.35, 0.35), dark = mat('#1c1f23', 0.5, 0.5), eye = mat(c, 0.3, 0, c);
     const b = new THREE.Mesh(new THREE.SphereGeometry(0.2, 24, 16), shell); b.scale.set(1, 0.72, 1); g.add(b);
     const vis = new THREE.Mesh(new THREE.SphereGeometry(0.17, 20, 14), dark); vis.position.z = 0.055; vis.scale.set(0.95, 0.55, 1); g.add(vis);
     const e = new THREE.Mesh(new THREE.SphereGeometry(0.06, 16, 12), eye); e.position.z = 0.2; g.add(e);
@@ -72,9 +72,13 @@ export const scene = {
       const ring = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.013, 8, 28), shell); ring.rotation.x = Math.PI / 2; ring.position.copy(t); g.add(ring);
       const p = new THREE.Mesh(new THREE.BoxGeometry(0.23, 0.005, 0.025), dark); p.position.copy(t); g.add(p); rot.push(p);
     }
+    let guard = null; if (o.kind === 'shield') { // Schild vor der Drohne, klappt zum Zielen auf
+      guard = new THREE.Group(); const m = new THREE.Mesh(new THREE.CircleGeometry(0.42, 6), new THREE.MeshBasicMaterial({ color: '#3ec6ff', transparent: true, opacity: 0.38, side: THREE.DoubleSide, depthWrite: false })), rim = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.018, 6, 6), mat('#bfeaff', 0.3, 0, '#3ec6ff')); guard.add(m, rim); guard.position.z = 0.36; g.add(guard);
+    }
+    if (o.kind === 'ram') for (const [x, y] of [[0.1, 0], [-0.1, 0], [0, 0.09], [0, -0.09]]) { const n = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.22, 10), dark); n.rotation.x = Math.PI / 2; n.position.set(x, y, 0.28); g.add(n); }
     const s = boss ? 2.1 : o.fast ? 0.8 : 1.1; g.scale.setScalar(s);
     const fwd = V(0, 0, -1).applyQuaternion(this.q), base = Math.atan2(-fwd.x, -fwd.z) + (Math.random() - 0.5) * (o.range || 2);
-    const d = { g, eye, rot, hp: o.hp, max: o.hp, boss, r: 0.3 * s, a: base, el: 0.05 + Math.random() * 0.4, dist: 3.5 + Math.random() * 3, sp: (Math.random() < 0.5 ? -1 : 1) * (o.speed || 0.15), t: Math.random() * 9, charge: -2 - Math.random() * 4, dmg: o.dmg || 40 };
+    const d = { g, eye, rot, hp: o.hp, max: o.hp, boss, r: 0.3 * s, a: base, el: 0.05 + Math.random() * 0.4, dist: 3.5 + Math.random() * 3, sp: (Math.random() < 0.5 ? -1 : 1) * (o.speed || 0.15), t: Math.random() * 9, charge: -2 - Math.random() * 4, dmg: o.dmg || 40, kind: o.kind, guard, open: 0, dive: false };
     world.add(g); this.drones.push(d); return d;
   },
   clear() { for (const d of this.drones) world.remove(d.g); this.drones = []; for (const f of fx) world.remove(f.o); fx.length = 0; },
@@ -89,6 +93,9 @@ export const scene = {
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); const o = new THREE.Points(g, new THREE.PointsMaterial({ color: c, size: 0.09 * s, transparent: true })); world.add(o); fx.push({ o, v, t: 0.7, T: 0.7 });
   },
   kill(d) { this.burst(d.g.position, '#ff8a3d', d.boss ? 90 : 34, d.boss ? 2 : 1); world.remove(d.g); this.drones = this.drones.filter((x) => x !== d); },
+  // Schild ist zu, solange die Drohne nicht zielt und nicht geblendet ist
+  guarded: (d) => !!d.guard && !d.open && d.charge < 0,
+  stun(d) { d.charge = -6; d.open = 6; if (d.dive) { d.dive = false; d.dist = Math.max(d.dist, 3.5); d.el = 0.3; } },
   // Richtung zur nächsten Drohne außerhalb des Bildes (Bogenmaß) oder null
   hint() {
     let best = null; for (const d of this.drones) { const p = d.g.position.clone().project(cam), beh = d.g.position.clone().applyQuaternion(cam.quaternion.clone().invert()).z > 0; if (!beh && Math.abs(p.x) < 1 && Math.abs(p.y) < 1) return null; const l = d.g.position.clone().applyQuaternion(cam.quaternion.clone().invert()); if (!best || l.z < best.z) best = l; }
@@ -106,10 +113,13 @@ export const scene = {
     if (u.pump) { u.rack = Math.max(0, (u.rack || 0) - dt); u.pump.position.z = Math.sin(Math.min(1, u.rack / 0.4) * Math.PI) * 0.09; }
     if (flash.visible && (flash.userData.t -= dt) < 0) flash.visible = false; this.light.intensity *= Math.exp(-dt * 25); this.light.position.copy(gun.position).add(u.muzzle);
     if (solo) for (const d of this.drones) {
-      d.t += dt; d.a += d.sp * dt; const p = d.g.position; p.set(-Math.sin(d.a) * d.dist, d.el * d.dist * 0.5 + Math.sin(d.t * 1.7) * 0.25, -Math.cos(d.a) * d.dist); d.g.lookAt(0, 0, 0); d.g.rotateZ(Math.sin(d.t * 1.1) * 0.12);
+      d.t += dt; if (!d.dive) d.a += d.sp * dt; else { d.dist -= dt * 2.4; d.el *= Math.exp(-dt * 1.5); } const p = d.g.position; p.set(-Math.sin(d.a) * d.dist, d.el * d.dist * 0.5 + Math.sin(d.t * 1.7) * 0.25 * Math.min(1, d.dist / 3), -Math.cos(d.a) * d.dist); d.g.lookAt(0, 0, 0); d.g.rotateZ(Math.sin(d.t * 1.1) * 0.12);
       d.rot.forEach((r, i) => { r.rotation.y += dt * 40 * (i % 2 ? 1 : -1); });
+      if (d.guard) { d.open = Math.max(0, d.open - dt); const w = this.guarded(d) ? 1 : 0.001; d.guard.scale.setScalar(d.guard.scale.x + (w - d.guard.scale.x) * Math.min(1, dt * 12)); }
+      if (d.dive) { d.eye.emissiveIntensity = 4 + Math.sin(d.t * 30) * 3; if (d.dist < 0.75) onShot('ram', d); continue; }
       const was = d.charge; d.charge += dt; if (was < 0 && d.charge >= 0) onShot('charge', d);
-      d.eye.emissiveIntensity = d.charge > 0 ? 1 + d.charge * 3 : 0.7; if (d.charge > 1.8) { d.charge = -2.5 - Math.random() * 4; onShot('fire', d); }
+      d.eye.emissiveIntensity = d.charge > 0 ? 1 + d.charge * 3 : 0.7; if (d.kind === 'ram' && d.charge > 1) { d.dive = true; onShot('dive', d); }
+      else if (d.charge > (d.guard ? 2.6 : 1.8)) { d.charge = -2.5 - Math.random() * 4; onShot('fire', d); }
     }
     for (let i = fx.length - 1; i >= 0; i--) { const f = fx[i]; f.t -= dt; const p = f.o.geometry.attributes.position; f.v.forEach((v, j) => { v.y -= 5 * dt; p.setXYZ(j, p.getX(j) + v.x * dt, p.getY(j) + v.y * dt, p.getZ(j) + v.z * dt); }); p.needsUpdate = true; f.o.material.opacity = f.t / f.T; if (f.t <= 0) { world.remove(f.o); f.o.geometry.dispose(); fx.splice(i, 1); } }
     R.clear(); if (solo) R.render(world, cam); R.clearDepth(); if (!hide) R.render(hands, handCam);

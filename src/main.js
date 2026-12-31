@@ -66,11 +66,11 @@ function home(given) {
     h('a', { cls: 'link', href: 'credits.html' }, T('Waffenmodelle: Quellen')));
 }
 function board() {
-  const m = stats.get(me.id), n = nextRank(m), line = (s) => [T(s.rounds === 1 ? '{0} Runde' : '{0} Runden', s.rounds), T(s.wins === 1 ? '{0} Sieg' : '{0} Siege', s.wins), T(s.kills === 1 ? '{0} Abschuss' : '{0} Abschüsse', s.kills), quote(s) == null ? null : T('{0} % getroffen', quote(s))].filter(Boolean).join(', ');
+  const m = stats.get(me.id), n = nextRank(m), line = (s) => [T(s.rounds === 1 ? '{0} Runde' : '{0} Runden', s.rounds), T(s.wins === 1 ? '{0} Sieg' : '{0} Siege', s.wins), T(s.kills === 1 ? '{0} Abschuss' : '{0} Abschüsse', s.kills), quote(s) == null ? null : T('{0} % getroffen', quote(s)), s.solo ? T('{0} Punkte allein', s.solo) : null].filter(Boolean).join(', ');
   show('stats', h('button', { cls: 'link', onclick: home }, T('Zurück')), h('h2', { cls: 'big', style: 'font-size:64px' }, T('Statistik')),
     m && h('p', { cls: 'lead' }, n ? T('Dein Rang: {0}. Noch {1} Punkte bis {2}.', T(rank(m)), n[0] - xp(m), T(n[1])) : T('Dein Rang: {0}. Höher geht es nicht.', T(rank(m)))),
-    h('ul', { cls: 'players' }, stats.list().map(([i, s], k) => h('li', {}, h('span', { cls: 'bib', style: 'background:' + COLORS[k % 8] }, String(k + 1)), h('div', { cls: 'who' }, h('b', {}, (i === me.id ? T('{0} (du)', s.name) : s.name) + ' · ' + T(rank(s))), h('small', {}, line(s))), h('span', { cls: 'pts' }, String(xp(s)))))),
-    h('p', { cls: 'note' }, T('Jede Runde gibt 20 Punkte, jeder Abschuss 10 und jeder Sieg 50. Hier stehen alle, mit denen du gespielt hast.')));
+    h('ul', { cls: 'players' }, stats.list().map(([i, s], k) => h('li', {}, h('span', { cls: 'bib', style: 'background:' + COLORS[k % 8] }, String(k + 1)), h('div', { cls: 'who' }, h('b', {}, (i !== me.id ? s.name : s.name ? T('{0} (du)', s.name) : T('Du')) + ' · ' + T(rank(s))), h('small', {}, line(s))), h('span', { cls: 'pts' }, String(xp(s)))))),
+    h('p', { cls: 'note' }, T('Jede Runde gibt 20 Punkte, jeder Abschuss 10 und jeder Sieg 50. Allein gegen Drohnen gibt es bis zu 30 Punkte pro Spiel. Hier stehen alle, mit denen du gespielt hast.')));
 }
 let statT = 0; const sendStats = () => { clearTimeout(statT); statT = setTimeout(() => { const s = stats.mine(me.id); if (s && net) net.send('st', { s }); }, 400); };
 const need = () => { if (!me.name) { toast(T('Gib zuerst deinen Namen ein')); ui.querySelector('.field input')?.focus(); return true; } unlock(); voice.unlock(); motion(); };
@@ -262,7 +262,7 @@ function begin() {
   cancelAnimationFrame(loop); lastT = performance.now(); loop = requestAnimationFrame(tick); const r = ++watchRun; watch(r);
 }
 function stopLoop() { G.on = false; watchRun++; cancelAnimationFrame(loop); lock?.release?.().catch(() => {}); lock = null; }
-let quitT = 0; function quit() { if (performance.now() - quitT > 2500) { quitT = performance.now(); return toast(T('Nochmal tippen zum Beenden'), 2300); } if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); home(); }
+let quitT = 0; function quit() { if (performance.now() - quitT > 2500) { quitT = performance.now(); return toast(T('Nochmal tippen zum Beenden'), 2300); } if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); if (view === 'solo') soloPay(); home(); }
 function setGun(k, force) { if (G.w === k && !force) return; G.w = k; G.reload = 0; G.ads = false; G.next = performance.now() + 350; scene.weapon(k); sfx.ready(); ammo(); }
 function ammo() { const a = A(), w = W(); E.ammo.replaceChildren(h('b', {}, String(a.n)), h('small', {}, ' / ' + (w.inf ? '∞' : a.mags * w.mag)), h('br'), h('small', {}, G.reload ? T('Lädt …') : a.n === 0 ? (w.inf || a.mags ? T('Nachladen') : T('Leer')) : T(w.name))); const lo = a.n <= w.mag / 4; E.ammo.classList.toggle('low', lo); E.am.className = 'am' + (G.reload ? '' : lo ? ' low' : ' off'); E.am.textContent = G.reload ? T('Lädt …') : a.n ? String(a.n) : w.inf || a.mags ? T('Nachladen') : T('Leer');
   E.ammo.style.setProperty('--n', G.reload ? 0 : a.n / w.mag); }
@@ -284,7 +284,7 @@ function fire() {
 const onScreen = (x, y) => { let [vw, vh] = cam.dims(video); vw ||= 1280; vh ||= 720; const k = (Math.max(cam.W / vw, cam.H / vh) * G.zoom * Math.min(vw, vh)) / cam.H; return [x * k, y * k]; };
 function throwGear(k) {
   if (!playing() || !G[k]) return; G[k] = 0; E[k === 'nade' ? 'nade' : 'flashb'].disabled = true; sfx[k === 'nade' ? (G.solo ? 'boom' : 'throw') : 'flash'](); buzz(70); scene.kick(1.5);
-  if (G.solo) { if (k === 'nade') for (const d of [...scene.drones]) hurtDrone(d, 200); else for (const d of scene.drones) d.charge = -6; return; }
+  if (G.solo) { if (k === 'nade') for (const d of [...scene.drones]) hurtDrone(d, 200, true); else scene.drones.forEach((d) => scene.stun(d)); return; }
   const s = { gear: k, pts: [] }; shoot(s); if (k !== 'nade') return;
   // Bombe: fliegt kurz, trifft dann jeden Gegner. Wer mich eben gesehen hat oder von mir gesehen wurde, ist nah und bekommt die volle Wucht.
   setTimeout(() => {
@@ -386,12 +386,18 @@ function event(e) {
   } else if (e.k === 'flash' && e.id === me.id) { sfx.flash(); veil(E.white, 0.96, 1700); }
   else if (e.k === 'back' && e.id === me.id) { sfx.back(); arm(); setGun(primary, true); E.nade.disabled = E.flashb.disabled = false; }
 }
-// Getroffen: Knall, roter Blitz, Ruck und ein Bogen in die Richtung, aus der geschossen wurde (oben ist vorn)
-function struck(by, hd, kill) {
+function bang(kill) {
   sfx.shot(); if (kill) sfx.dead(); buzz(kill ? [90, 60, 220] : 110); veil(E.hurt, 1, kill ? 300 : 170); if (scene.world) scene.jolt(1);
   hud.animate?.([{ transform: 'translate(0,0)' }, { transform: `translate(${Math.random() < 0.5 ? -9 : 9}px,6px)` }, { transform: 'translate(4px,-4px)' }, { transform: 'translate(0,0)' }], { duration: 190 });
+}
+// Getroffen: Knall, roter Blitz, Ruck und ein Bogen in die Richtung, aus der geschossen wurde (oben ist vorn)
+function struck(by, hd, kill) {
+  bang(kill);
   const f = faced[by], my = heading(scene.q); let a = null; // selbst gerade gesehen ist genauer als der Kompass
   if (f && performance.now() - f[0] < 2500) a = turnTo(f[1] - yaw(scene.q)); else if (hd != null && my != null) a = turnTo(hd + 180 - my);
+  arc(a);
+}
+function arc(a) {
   if (a == null) return; E.dir.style.transform = `rotate(${a}deg)`; E.dir.classList.remove('go'); void E.dir.offsetWidth; E.dir.classList.add('go'); G.dir = a;
 }
 // ---------- Ansagen ----------
@@ -493,25 +499,32 @@ function showBest() {
 
 // ---------- Allein gegen Drohnen ----------
 async function solo() {
-  unlock(); const mo = motion();
-  leaveNet(); view = 'solo'; G.solo = true; begin(); Object.assign(G, { hp: HP, wave: 0, score: 0, calm: performance.now() + 1500 }); setHp(HP);
+  unlock(); voice.unlock(); const mo = motion();
+  leaveNet(); view = 'solo'; G.solo = true; begin(); Object.assign(G, { hp: HP, wave: 0, score: 0, paid: false, met: {}, calm: performance.now() + 1500 }); setHp(HP);
   camera.start(video).catch(camFail); if ((await mo) !== 'granted') toast(T('Ohne Bewegungssensor: zieh mit dem Finger, um dich umzusehen'), 5000);
 }
 function soloTick(dt, now) {
   if (G.hp <= 0) return;
   if (!scene.drones.length && now > G.calm) {
-    G.wave++; const n = G.wave, boss = n % 5 === 0; center(T('Welle {0}', n), boss ? T('Boss') : '', 1400); sfx.go(); if (n > 1) { G.ammo[primary].mags++; G.nade = G.flash = 1; E.nade.disabled = E.flashb.disabled = false; G.hp = Math.min(HP, G.hp + 120); setHp(G.hp); ammo(); }
-    if (boss) scene.drone({ boss: true, hp: 600 + n * 100, dmg: 70, speed: 0.2, range: 1 }); const c = boss ? 2 : Math.min(8, 1 + n); for (let i = 0; i < c; i++) scene.drone({ hp: 75 + n * 12, fast: n > 2 && i % 3 === 0, speed: 0.12 + n * 0.02 + (i % 3 === 0 && n > 2 ? 0.25 : 0), dmg: 30 + n * 2, range: Math.min(6, 1 + n) });
+    G.wave++; const n = G.wave, boss = n % 5 === 0; sfx.go(); voice.read(T('Welle {0}', n) + (boss ? '. ' + T('Boss') : ''), true); if (n > 1) { G.ammo[primary].mags++; G.nade = G.flash = 1; E.nade.disabled = E.flashb.disabled = false; G.hp = Math.min(HP, G.hp + 120); setHp(G.hp); ammo(); }
+    if (boss) scene.drone({ boss: true, hp: 600 + n * 100, dmg: 70, speed: 0.2, range: 1 }); const c = boss ? 2 : Math.min(8, 1 + n); let info = boss ? T('Boss') : ''; for (let i = 0; i < c; i++) {
+      // Ab Welle 3 eine Drohne mit Schild, ab Welle 4 eine, die zustürzt, später mehr davon
+      const kind = n > 2 && i % 4 === 1 ? 'shield' : n > 3 && i % 4 === 2 ? 'ram' : null; if (kind && !G.met[kind]) { G.met[kind] = 1; info = T(kind === 'shield' ? 'Neu: Schilddrohne. Triff sie, wenn sie zielt und der Schild offen ist.' : 'Neu: Rammdrohne. Schieß sie ab, bevor sie dich erreicht.'); }
+      scene.drone({ kind, hp: 75 + n * 12, fast: n > 2 && i % 3 === 0, speed: 0.12 + n * 0.02 + (i % 3 === 0 && n > 2 ? 0.25 : 0), dmg: 30 + n * 2, range: Math.min(6, 1 + n) });
+    } center(T('Welle {0}', n), info, info.length > 9 ? 3200 : 1400);
   }
   const a = scene.hint(); E.hint.hidden = a == null; if (a != null) E.hint.style.transform = `rotate(${a}rad)`;
   E.cross.classList.toggle('on', !!scene.ray()); const k = G.wave + '/' + G.score; if (k !== E.clock.k) { E.clock.k = k; E.clock.replaceChildren(String(G.score), h('small', {}, T('Welle {0}', Math.max(1, G.wave)))); }
 }
+// Rangpunkte: einer je zwei Drohnen, höchstens 30 pro Spiel, damit echte Runden mehr zählen
+function soloPay() { if (G.paid) return 0; G.paid = true; const n = Math.min(30, Math.floor(G.score / 200)); if (n) stats.add(me.id, me.name, { solo: n }); return n; }
 function soloShot(pts, w) { const by = new Map(); for (const [x, y] of pts) { const d = scene.ray(...onScreen(x, y)); if (d) by.set(d, (by.get(d) || 0) + 1); } for (const [d, n] of by) hurtDrone(d, w.dmg * n); }
-function hurtDrone(d, n) { d.hp -= n; pop(n); mark(); sfx.hit(); if (d.hp <= 0) { scene.kill(d); sfx.boom(); G.score += d.boss ? 500 : 100; if (!scene.drones.length) G.calm = performance.now() + 1800; } else scene.burst(d.g.position, '#ffffff', 6, 0.5); }
+function hurtDrone(d, n, force) { if (!force && scene.guarded(d)) { sfx.clank(); scene.burst(d.g.position, '#3ec6ff', 8, 0.5); return say(T('Schild')); } d.hp -= n; pop(n); mark(); sfx.hit(); if (d.hp <= 0) { scene.kill(d); sfx.boom(); G.score += d.boss ? 500 : 100; if (!scene.drones.length) G.calm = performance.now() + 1800; } else scene.burst(d.g.position, '#ffffff', 6, 0.5); }
 function droneAct(k, d) {
-  if (view !== 'solo' || G.hp <= 0) return; if (k === 'charge') return sfx.charge();
-  G.hp = Math.max(0, G.hp - d.dmg); setHp(G.hp); veil(E.hurt, 1, 100); sfx.hurt(); buzz(100);
-  if (!G.hp) { sfx.dead(); buzz([90, 60, 220]); const top = Math.max(+store.get('lj-top') || 0, G.score), neu = G.score > (+store.get('lj-top') || 0); store.set('lj-top', top); setTimeout(() => { if (view !== 'solo') return; if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); scene.clear(); show('rank', h('h1', {}, T('{0} Punkte', G.score)), h('p', { cls: 'lead' }, neu ? T('Welle {0}. Neuer Rekord!', G.wave) : T('Welle {0}. Dein Rekord: {1}', G.wave, top)), h('button', { cls: 'btn', onclick: solo }, T('Nochmal')), h('button', { cls: 'btn line', onclick: home }, T('Zum Menü'))); }, 1100); }
+  if (view !== 'solo' || G.hp <= 0) return; if (k === 'charge') return sfx.charge(); if (k === 'dive') { sfx.dive(); say(T('Achtung!')); return; }
+  const boom = k === 'ram', p = d.g.position, a = turnTo((Math.atan2(p.x, -p.z) * 180) / Math.PI - yaw(scene.q)); if (boom) { scene.kill(d); sfx.boom(); veil(E.boom, 0.8, 160); if (!scene.drones.length) G.calm = performance.now() + 1800; }
+  G.hp = Math.max(0, G.hp - d.dmg * (boom ? 2 : 1)); setHp(G.hp); bang(!G.hp); arc(a);
+  if (!G.hp) { const got = soloPay(), top = Math.max(+store.get('lj-top') || 0, G.score), neu = G.score > (+store.get('lj-top') || 0); store.set('lj-top', top); voice.read(neu ? T('Neuer Rekord') : T('Du bist raus'), true); setTimeout(() => { if (view !== 'solo') return; if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); scene.clear(); show('rank', h('h1', {}, T('{0} Punkte', G.score)), h('p', { cls: 'lead' }, neu ? T('Welle {0}. Neuer Rekord!', G.wave) : T('Welle {0}. Dein Rekord: {1}', G.wave, top)), h('p', { cls: 'note' }, T(got === 1 ? '{0} Punkt für deinen Rang: {1}' : '{0} Punkte für deinen Rang: {1}', got, T(rank(stats.get(me.id))))), h('button', { cls: 'btn', onclick: solo }, T('Nochmal')), h('button', { cls: 'btn line', onclick: home }, T('Zum Menü'))); }, 1100); }
 }
 
 // ---------- Drumherum ----------
