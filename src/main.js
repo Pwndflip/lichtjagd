@@ -168,10 +168,10 @@ async function scan(target) {
   const got = []; const N = 12;
   while (run === scanRun && got.length < N && S) {
     const t0 = performance.now(); let r, f; try { f = await vision.grab(video); r = f && await vision.analyze(f, [], false, true); } catch (e) { if (run === scanRun) problem(T('Die Erkennung läuft auf diesem Handy nicht.') + ' (' + String(e.message).slice(0, 80) + ')', () => scan(target), done); return; }
-    const now = performance.now(), any = r?.persons[0]; if (!any) cam.guess = !cam.guess; // ohne Lagesensor beide Richtungen probieren
+    const now = performance.now(), any = r?.persons[0]; if (!r?.persons.some((q) => q.up)) cam.guess = !cam.guess; // ohne Lagesensor beide Richtungen probieren
     if (any) lastSeen = any.pose ? now : lastSeen;
     // Findet die Körpererkennung länger nichts, reicht auch der Umriss der Person
-    const p = r?.persons.find((q) => q.pose && q.sig[0]) || (now - lastSeen > 5000 && r?.persons.find((q) => q.sig[0]));
+    const p = r?.persons.find((q) => q.pose && q.up && q.sig[0]) || (now - lastSeen > 5000 && r?.persons.find((q) => q.up && q.sig[0]));
     mark.hidden = !any; if (any) { const [vw, vh] = cam.dims(video), k = Math.max(cam.W / vw, cam.H / vh); let [x, y, w, z] = any.box; if (f.flat) [x, y, w, z] = [y, 1 - x - w, z, w]; mark.style.cssText = `left:${cam.W / 2 + (x - 0.5) * vw * k}px;top:${cam.H / 2 + (y - 0.5) * vh * k}px;width:${w * vw * k}px;height:${z * vh * k}px`; }
     if (now - t1 > 6000 && !got.length) diag.textContent = [vision.mode, Math.round(r?.ms || 0) + ' ms', video.videoWidth + '×' + video.videoHeight, (r?.seen ?? '-') + ' P', any ? any.score.toFixed(2) + (any.pose ? ' K' : '') : '', ...vision.log].join(' · ');
     frame.classList.toggle('on', !!p);
@@ -288,7 +288,7 @@ async function watch(run) {
     if (!G.solo && vision.ready && !jobs.length && !vision.busy && S?.phase === 'play' && mine()?.alive && video.videoWidth) {
       try {
         const f = await vision.grab(video), r = f && !jobs.length && await vision.analyze(f, []);
-        if (r && !r.persons.length) cam.guess = !cam.guess;
+        if (r && !r.persons.some((q) => q.up)) cam.guess = !cam.guess;
         if (r && run === watchRun && S) { if (r.persons.length) G.near = performance.now(); const p = r.persons[0], on = p?.zones[0], t = p && ident.who(p, others()); E.cross.classList.toggle('on', !!(on && t.id && foe(t.id))); if (!sayT) E.name.textContent = on ? (t.id ? P()[t.id]?.name || '' : t.why === 'similar' ? T('Nicht eindeutig') : '') : ''; }
       } catch (e) { console.warn(e); }
     }

@@ -118,7 +118,7 @@ function inspect(img, iw, ih, box, points, focal) {
     const legsSeen = L[25].v + L[26].v > 1 && L[25].y < POSE * 1.02;
     const top = upperSeen ? (x, y) => y > Math.min(L[11].y, L[12].y) && seg(x, y, sh, hip) < half : null;
     const low = legsSeen ? (x, y) => Math.min(seg(x, y, L[23], L[25]), seg(x, y, L[24], L[26])) < len * 0.15 : null;
-    out = { zones: local.map(([x, y]) => zone(x, y)), sig: outfit(px, (x, y) => at(x, y) > 0.6, [top, low]), dist: (focal * wl) / (len / k), pose: true };
+    out = { zones: local.map(([x, y]) => zone(x, y)), sig: outfit(px, (x, y) => at(x, y) > 0.6, [top, low]), dist: (focal * wl) / (len / k), pose: true, up: hip.y - sh.y > Math.abs(hip.x - sh.x) };
     r.segmentationMasks.forEach((q) => q.close());
   } else {
     // Nur ein Stück der Person sichtbar (hinter Sofa, Ecke): innerer Teil der Box zählt
@@ -126,7 +126,7 @@ function inspect(img, iw, ih, box, points, focal) {
     r.segmentationMasks?.forEach((q) => q.close());
     out = {
       zones: local.map(([x, y]) => (inner(x, y, 0.18) ? 'body' : null)),
-      sig: outfit(px, () => true, [(x, y) => inner(x, y, 0.25), null]), dist: (focal * 1.6) / box.h, pose: false,
+      sig: outfit(px, () => true, [(x, y) => inner(x, y, 0.25), null]), dist: (focal * 1.6) / box.h, pose: false, up: box.h > box.w,
     };
   }
   return out;
