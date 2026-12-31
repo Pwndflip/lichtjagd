@@ -34,6 +34,7 @@ export const sfx = {
   back() { [392, 523, 784].forEach((f, i) => tone(f, f, 0.14, 0.22, 'triangle', i * 0.09)); },
   boom() { noise(0.9, 1, 1600); tone(120, 28, 0.7, 0.7, 'sine'); },
   flash() { noise(0.3, 0.8, 7000); tone(3400, 3300, 1.8, 0.12, 'sine'); },
+  throw() { noise(0.35, 0.35, 1800, 1.5, 'bandpass'); tone(300, 700, 0.3, 0.06, 'sine'); },
   beep() { tone(700, 700, 0.09, 0.22, 'square'); }, go() { tone(1100, 1100, 0.35, 0.25, 'square'); },
   charge() { tone(200, 900, 0.8, 0.12, 'sawtooth'); },
   tap() { tone(520, 420, 0.03, 0.08, 'triangle'); },

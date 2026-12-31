@@ -1,5 +1,6 @@
 // Bilderkennung: findet Personen, prüft pixelgenau ob ein Schuss sie trifft,
 // und beschreibt ihre Kleidung als Farb-Fingerabdruck. Läuft im Worker.
+import { GRID, CODE } from './zone.js';
 import { FilesetResolver, ObjectDetector, PoseLandmarker } from '@mediapipe/tasks-vision';
 
 const DET = 320, POSE = 256;
@@ -80,6 +81,12 @@ function outfit(px, isBody, regions) {
   });
 }
 
+// Jacken an der Garderobe, Stühle und Vorhänge aussortieren: Nur was wie ein ganzer Mensch gebaut ist, zählt
+function human(q, box, shW) {
+  if (q.sh < 0.9 || q.face < 0.75 || q.body < 0.33 || q.body > 0.62 || q.cover < 0.14 || q.cover > 1.25) return false;
+  if (box.score >= 0.6) return true;
+  return box.score >= 0.42 && shW > 0.13 && q.hip > 0.15 && q.arm > 0.4 && (q.hip > 0.6 || q.arm > 0.6);
+}
 function inspect(img, iw, ih, box, points, focal) {
   const s = Math.max(box.w, box.h) * 1.25, ox = box.x + box.w / 2 - s / 2, oy = box.y + box.h / 2 - s / 2, k = POSE / s;
   poseCtx.fillStyle = '#777'; poseCtx.fillRect(0, 0, POSE, POSE);
@@ -93,7 +100,7 @@ function inspect(img, iw, ih, box, points, focal) {
   const local = points.map(([x, y]) => [(x - ox) * k, (y - oy) * k]);
   const bx = (box.x - ox) * k, by = (box.y - oy) * k, bw = box.w * k, bh = box.h * k;
   let out;
-  const lm = r.landmarks[0];
+  const lm = r.landmarks[0], sx = (POSE / GRID);
   const own = lm && inside({ x: bx, y: by, w: bw, h: bh }, ((lm[11].x + lm[12].x) / 2) * POSE, ((lm[11].y + lm[12].y) / 2) * POSE);
   if (own && r.segmentationMasks?.length) {
     const m = r.segmentationMasks[0], mask = m.getAsFloat32Array(), mw = m.width, mh = m.height;
@@ -118,7 +125,13 @@ function inspect(img, iw, ih, box, points, focal) {
     const legsSeen = L[25].v + L[26].v > 1 && L[25].y < POSE * 1.02;
     const top = upperSeen ? (x, y) => y > Math.min(L[11].y, L[12].y) && seg(x, y, sh, hip) < half : null;
     const low = legsSeen ? (x, y) => Math.min(seg(x, y, L[23], L[25]), seg(x, y, L[24], L[26])) < len * 0.15 : null;
-    out = { zones: local.map(([x, y]) => zone(x, y)), sig: outfit(px, (x, y) => at(x, y) > 0.6, [top, low]), dist: (focal * wl) / (len / k), pose: true, up: hip.y - sh.y > Math.abs(hip.x - sh.x) };
+    // Trefferkarte: damit lassen sich Schüsse ohne neue Rechnung prüfen
+    const grid = new Uint8Array(GRID * GRID); let fill = 0, inBox = 0;
+    for (let j = 0, i = 0; j < GRID; j++) for (let l = 0; l < GRID; l++, i++) { const x = (l + 0.5) * sx, y = (j + 0.5) * sx, z = zone(x, y); if (z) { grid[i] = CODE.indexOf(z); fill++; } if (x > bx && x < bx + bw && y > by && y < by + bh) inBox++; }
+    // Wie sicher ist das ein Mensch? Schultern, Hüfte und Gesicht erkennbar, Fläche passt zur Box, Körperbau stimmt
+    const v = (...a) => a.reduce((s, q) => s + L[q].v, 0) / a.length, shW = Math.hypot(W[11].x - W[12].x, W[11].y - W[12].y, W[11].z - W[12].z);
+    const q = { sh: v(11, 12), hip: v(23, 24), face: v(0, 7, 8), knee: v(25, 26), arm: v(13, 14), cover: fill / Math.max(1, inBox), shW, body: Math.hypot((W[11].x + W[12].x - W[23].x - W[24].x) / 2, (W[11].y + W[12].y - W[23].y - W[24].y) / 2, (W[11].z + W[12].z - W[23].z - W[24].z) / 2) };
+    out = { grid, area: [ox / iw, oy / ih, s / iw, s / ih], q, zones: local.map(([x, y]) => zone(x, y)), sig: outfit(px, (x, y) => at(x, y) > 0.6, [top, low]), dist: (focal * wl) / (len / k), pose: true, sure: human(q, box, shW), up: hip.y - sh.y > Math.abs(hip.x - sh.x) };
     r.segmentationMasks.forEach((q) => q.close());
   } else {
     // Nur ein Stück der Person sichtbar (hinter Sofa, Ecke): innerer Teil der Box zählt
@@ -126,7 +139,7 @@ function inspect(img, iw, ih, box, points, focal) {
     r.segmentationMasks?.forEach((q) => q.close());
     out = {
       zones: local.map(([x, y]) => (inner(x, y, 0.18) ? 'body' : null)),
-      sig: outfit(px, () => true, [(x, y) => inner(x, y, 0.25), null]), dist: (focal * 1.6) / box.h, pose: false, up: box.h > box.w,
+      sig: outfit(px, () => true, [(x, y) => inner(x, y, 0.25), null]), dist: (focal * 1.6) / box.h, pose: false, sure: false, up: box.h > box.w,
     };
   }
   return out;
@@ -134,21 +147,32 @@ function inspect(img, iw, ih, box, points, focal) {
 
 const iou = (a, b) => { const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y); return w > 0 && h > 0 ? (w * h) / Math.min(a.w * a.h, b.w * b.h) : 0; };
 // img: ganzes Kamerabild. points: Schusspunkte als Abstand zur Bildmitte. full: ganzes Bild absuchen (Scan, Granate)
-export function analyze({ img, w, h, focal, points = [], all = false, full = false }) {
-  const t = performance.now(), cx = w / 2, cy = h / 2, sq = Math.min(w, h), max = Math.max(w, h);
+// track: Personen aus dem Bild davor [x, y, w, h] in Bildpunkten, spart die Suche und halbiert die Wartezeit
+export function analyze({ img, w, h, focal, points = [], all = false, full = false, track = null }) {
+  const t = performance.now(), cx = w / 2, cy = h / 2, sq = Math.min(w, h), max = Math.max(w, h), pad = sq * 0.08;
   points = [[cx, cy], ...points.map(([x, y]) => [cx + x, cy + y])];
-  const near = (b) => points.some(([x, y]) => inside(b, x, y, 0.06));
-  let boxes = detect(img, w, h, all || full ? max : sq);
-  if (!all && !full) {
-    const cut = (b) => near(b) && (h > w ? b.y < cy - sq * 0.47 || b.y + b.h > cy + sq * 0.47 : b.x < cx - sq * 0.47 || b.x + b.w > cx + sq * 0.47);
-    if (boxes.some(cut)) { const big = detect(img, w, h, max); boxes = boxes.map((b) => (cut(b) && big.find((g) => iou(g, b) > 0.6)) || b); } // Person ragt aus der Mitte heraus
+  const near = (b) => points.some(([x, y]) => inside(b, x, y, 0.06) || (x > b.x - pad && x < b.x + b.w + pad && y > b.y - pad && y < b.y + b.h + pad));
+  const look = (boxes) => {
+    const pick = (all ? boxes : boxes.filter(near)).sort((a, b) => b.score - a.score).slice(0, all ? 4 : 2);
+    return pick.map((box) => ({ box: [box.x / w, box.y / h, box.w / w, box.h / h], score: box.score, ...inspect(img, w, h, box, points, focal) }));
+  };
+  let persons = null, seen = 0, fast = false;
+  if (track?.length && !all && !full) {
+    const boxes = track.map(([x, y, a, b, s]) => ({ x: x - a * 0.05, y: y - b * 0.03, w: a * 1.1, h: b * 1.06, score: s })).filter(near);
+    if (boxes.length) { persons = look(boxes); seen = boxes.length; fast = true; if (!persons.every((p) => p.sure)) persons = null; }
   }
-  if (!boxes.some(near)) {                       // weit weg: nochmal mit Lupe
-    const far = detect(img, w, h, full ? sq : sq * 0.4).filter((b) => b.score > 0.4);
-    if (far.length) boxes = boxes.filter((b) => !far.some((f) => inside(b, f.x + f.w / 2, f.y + f.h / 2))).concat(far);
+  if (!persons) {
+    fast = false; let boxes = detect(img, w, h, all || full ? max : sq);
+    if (!all && !full) {
+      const cut = (b) => near(b) && (h > w ? b.y < cy - sq * 0.47 || b.y + b.h > cy + sq * 0.47 : b.x < cx - sq * 0.47 || b.x + b.w > cx + sq * 0.47);
+      if (boxes.some(cut)) { const big = detect(img, w, h, max); boxes = boxes.map((b) => (cut(b) && big.find((g) => iou(g, b) > 0.6)) || b); } // Person ragt aus der Mitte heraus
+    }
+    if (!boxes.some(near)) {                       // weit weg: nochmal mit Lupe
+      const far = detect(img, w, h, full ? sq : sq * 0.4).filter((b) => b.score > 0.5);
+      if (far.length) boxes = boxes.filter((b) => !far.some((f) => inside(b, f.x + f.w / 2, f.y + f.h / 2))).concat(far);
+    }
+    persons = look(boxes); seen = boxes.length;
   }
-  const pick = (all ? boxes : boxes.filter(near)).sort((a, b) => b.score - a.score).slice(0, all ? 4 : 2);
-  const persons = pick.map((box) => ({ box: [box.x / w, box.y / h, box.w / w, box.h / h], score: box.score, ...inspect(img, w, h, box, points, focal) }));
   persons.sort((a, b) => b.zones.filter(Boolean).length - a.zones.filter(Boolean).length || a.dist - b.dist);
-  return { persons, seen: boxes.length, ms: performance.now() - t };
+  return { persons, seen, fast, ms: performance.now() - t };
 }

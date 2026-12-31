@@ -1,0 +1,9 @@
+// Handy hochkant gesperrt, einmal mit der Oberseite nach links, einmal nach rechts gehalten: Tasten müssen für den Spieler gleich liegen
+import { chromium } from '/opt/node22/lib/node_modules/playwright/index.mjs'; import { serve } from './server.mjs';
+const stop = await serve(8094), b = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const p = await (await b.newContext({ viewport: { width: 390, height: 844 }, permissions: ['camera'] })).newPage(); p.on('pageerror', (e) => console.log('FEHLER', e.message)); await p.goto('http://localhost:8094/'); await p.click('text=Allein gegen, Tek başına'.split(',')[0]); await p.waitForTimeout(1500);
+const at = () => p.evaluate(() => ['.fire', '.aim', '.nade', '.swap', '.menu'].map((s) => { const r = document.querySelector(s).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }));
+const tilt = (g) => p.evaluate((g) => dispatchEvent(new DeviceOrientationEvent('deviceorientation', { alpha: 10, beta: 2, gamma: g })), g);
+await tilt(-80); await p.waitForTimeout(500); const L = (await at()).map(([x, y]) => [y, 390 - x]); await tilt(80); await p.waitForTimeout(500); const R = (await at()).map(([x, y]) => [844 - y, x]);
+await p.evaluate(() => document.exitFullscreen?.().catch(() => {})); await p.waitForTimeout(300); await p.setViewportSize({ width: 844, height: 390 }); await p.waitForTimeout(700); const Q = await at(); await p.screenshot({ path: '/tmp/shots/quer.png' });
+const gap = Math.max(...L.flatMap((q, i) => [Math.hypot(q[0] - R[i][0], q[1] - R[i][1]), Math.hypot(q[0] - Q[i][0], q[1] - Q[i][1])])); console.log(gap < 1.5 ? 'OK  ' : 'FEHLER', 'Tasten in allen drei Lagen gleich, Abweichung', gap.toFixed(2), 'px'); if (gap >= 1.5) console.log(L, R, Q); await b.close(); stop(); process.exit(0);

@@ -30,11 +30,11 @@ export const vision = {
     view.draw(c.getContext('2d'), video, w, h, flat);
     return { img: this._w ? await createImageBitmap(c) : c, w, h, focal, size: Math.min(w, h), flat };
   },
-  async analyze(frame, points, all, full) {
+  async analyze(frame, points, all, full, track) {
     this.busy = true;
     try {
-      if (frame.flat) points = points.map(([x, y]) => [-y, x]);
-      const arg = { ...frame, points, all, full };
+      if (frame.flat) points = points.map(([x, y]) => [-y * view.side, x * view.side]);
+      const arg = { ...frame, points, all, full, track };
       const r = this._w ? await this._call('analyze', arg, [frame.img]) : this._core.analyze(arg);
       this.ms = this.ms * 0.8 + r.ms * 0.2; return r;
     } finally { this.busy = false; }

@@ -57,7 +57,11 @@ h1,h2,.big{font-family:SX,Impact,sans-serif;font-weight:800;line-height:.86;lett
 #game{position:fixed;inset:0;background:#000;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;color:#fff}
 #video,#gl,#holes{position:absolute;inset:0;width:100%;height:100%}
 #video{object-fit:cover;transform-origin:50% 50%}
-#game.rot{inset:auto;left:100vw;top:0;width:var(--w);height:var(--h);transform-origin:0 0;transform:rotate(90deg);--l:env(safe-area-inset-top);--r:env(safe-area-inset-bottom);--t:env(safe-area-inset-right);--b:env(safe-area-inset-left)}
+/* Gleicher Abstand links und rechts, damit alle Tasten in jeder Lage an derselben Stelle sitzen */
+#game{--l:max(env(safe-area-inset-left),env(safe-area-inset-right));--r:var(--l);--t:0px;--b:max(21px,env(safe-area-inset-bottom))}
+#game.rot{inset:auto;left:100vw;top:0;width:var(--w);height:var(--h);transform-origin:0 0;transform:rotate(90deg);--l:max(env(safe-area-inset-top),env(safe-area-inset-bottom));--r:var(--l);--t:0px;--b:21px}
+#game.rot.left{left:0;top:var(--w);transform:rotate(-90deg)}
+#game.turn>*{opacity:0}#game>*{transition:opacity .16s}
 #game.rot #video{left:50%;top:50%;width:var(--h);height:var(--w)}
 #hud{position:absolute;inset:0;font-family:SX,Impact,sans-serif;font-weight:800;text-shadow:0 1px 3px #000a}
 #hud>*{position:absolute}
@@ -105,3 +109,8 @@ h1,h2,.big{font-family:SX,Impact,sans-serif;font-weight:800;line-height:.86;lett
 #toast.on{opacity:1;transform:translate(-50%,0)}
 @media (orientation:landscape) and (max-height:480px){.wrap{max-width:760px}.home{display:grid;grid-template-columns:1fr 1fr;column-gap:32px;align-items:start}.home h1{font-size:104px}.home .left{grid-row:span 9}}
 @media (prefers-reduced-motion:reduce){.bar.run i,.num{animation-duration:2s}.fade{transition:none}}
+
+.boom{background:radial-gradient(ellipse at center,#fff3d0 0%,#ff8a2be6 35%,#c8310fb0 70%,#50100060 100%)}
+.pick{left:50%;bottom:calc(20px + var(--b));transform:translateX(-50%);text-align:center;font-size:20px;line-height:1.1}
+.pick div{display:flex;gap:8px;margin-top:8px}.pick button{min-width:92px;height:50px;border-radius:10px!important;background:#0009!important;box-shadow:inset 0 0 0 2px #fff!important;font-size:24px!important}
+.pick button[aria-pressed=true]{background:var(--o)!important}

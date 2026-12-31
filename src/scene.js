@@ -51,9 +51,11 @@ export const scene = {
   fov(focal, scale) { const f = (2 * Math.atan(H / 2 / (focal * scale)) * 180) / Math.PI; if (Math.abs(cam.fov - f) > 0.05 || cam.aspect !== W / H) { cam.fov = f; cam.aspect = W / H; cam.updateProjectionMatrix(); } },
   // Handylage -> Blickrichtung
   orient(e) {
-    if (e.alpha == null) return; this.sensor = true; const r = Math.PI / 180, o = (view.rot ? 90 : (screen.orientation?.angle ?? window.orientation) || 0) * r;
+    if (e.alpha == null) return; this.sensor = true; const r = Math.PI / 180, o = (view.rot ? 90 * view.side : (screen.orientation?.angle ?? window.orientation) || 0) * r;
     this.q.setFromEuler(new THREE.Euler(e.beta * r, e.alpha * r, -e.gamma * r, 'YXZ')).multiply(new THREE.Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2)).multiply(new THREE.Quaternion().setFromAxisAngle(V(0, 0, 1), -o));
   },
+  // Blickrichtung a, gesehen aus der Lage b
+  dir(a, b) { return V(0, 0, -1).applyQuaternion(a).applyQuaternion(b.clone().invert()); },
   look: { x: 0, y: 0 },
   drag(dx, dy) { if (this.sensor) return; this.look.x -= dx * 0.004; this.look.y = Math.max(-1.3, Math.min(1.3, this.look.y - dy * 0.004)); this.q.setFromEuler(new THREE.Euler(this.look.y, this.look.x, 0, 'YXZ')); },
   // --- Drohnen ---

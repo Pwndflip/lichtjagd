@@ -22,7 +22,7 @@ export class Identifier {
     let tr = this.tracks.map((t) => [iou(t.box, person.box), t]).sort((a, b) => b[0] - a[0])[0];
     tr = tr && tr[0] > 0.3 ? tr[1] : null;
     if (!tr) this.tracks.push(tr = { sum: {}, w: 0 });
-    tr.box = person.box; tr.at = now;
+    tr.box = person.box; tr.at = now; if (person.sure) tr.sure = now;
     const known = others.filter((o) => o.samples?.length), open = others.filter((o) => !o.samples?.length);
     const scores = {}; let any = false;
     for (const o of known) { const s = best(person.sig, o.samples); if (s != null) { scores[o.id] = s; any = true; } }
@@ -31,15 +31,18 @@ export class Identifier {
       for (const o of known) tr.sum[o.id] = (tr.sum[o.id] || 0) * 0.75 + (scores[o.id] ?? 0);
     }
     if (!others.length) return { id: null, why: 'none' };
+    // Echt ist nur, wer wie ein Mensch gebaut ist. Halb verdeckt zählt, wenn eben noch der ganze Mensch zu sehen war.
+    const top = Math.max(0, ...Object.values(scores)), real = person.sure || (now - (tr.sure ?? -1e9) < 1500 && person.score > 0.45) || (person.score > 0.6 && top > 0.85);
+    if (!real) return { id: null, why: 'object' };
     const rank = tr.w ? known.map((o) => [tr.sum[o.id] / tr.w, o.id]).sort((a, b) => b[0] - a[0]) : [];
     const [a, b] = rank;
     if (others.length === 1) {        // 1 gegen 1: nur klar fremde Personen ablehnen
-      if (a && a[0] < 0.45) return { id: null, why: 'stranger', s: a[0] };
+      if (a && a[0] < 0.66) return { id: null, why: 'stranger', s: a[0] };
       return { id: others[0].id, s: a?.[0] ?? null };
     }
     if (open.length === 1 && (!a || a[0] < 0.78)) return { id: open[0].id, s: null };
     if (open.length > 1 && (!a || a[0] < 0.78)) return { id: null, why: 'unscanned' };
-    if (!a || a[0] < 0.6) return { id: null, why: 'stranger', s: a?.[0] };
+    if (!a || a[0] < 0.68) return { id: null, why: 'stranger', s: a?.[0] };
     if (b && a[0] - b[0] < 0.035) return { id: null, why: 'similar', s: a[0] };
     return { id: a[1], s: a[0], margin: b ? a[0] - b[0] : 1 };
   }

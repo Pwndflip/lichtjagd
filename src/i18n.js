@@ -44,6 +44,8 @@ const TR = {
   'Ich sehe {0} noch nicht. Geh 2 bis 3 Meter zurück und sorgt für mehr Licht.': '{0} henüz görünmüyor. 2-3 metre geri çekil ve ortamı aydınlatın.',
   'Nochmal versuchen': 'Tekrar dene', 'Zurück': 'Geri', 'Die Erkennung läuft auf diesem Handy nicht.': 'Tanıma bu telefonda çalışmıyor.',
   'Die Kamera liefert kein Bild. Schließ die App ganz und öffne sie neu. Klappt es dann immer noch nicht, spiel im Browser weiter.': 'Kameradan görüntü gelmiyor. Uygulamayı tamamen kapatıp yeniden aç. Yine olmazsa tarayıcıda oyna.',
+  'Früherer Scan': 'Önceki tarama', 'Frühere Scans gelten weiter. Wer etwas anderes anhat, wird mit „Neu“ neu gescannt.': 'Önceki taramalar geçerli. Kıyafetini değiştiren, “Yenile” ile yeniden taransın.',
+  'Waffe wechseln': 'Silah değiştir', 'Deine Waffe für die nächste Runde': 'Sonraki tur için silahın', 'Bombe von {0}': '{0} bomba attı',
   'Gelb': 'Sarı', 'Blau': 'Mavi', 'Pistole': 'Tabanca', 'Sturm': 'Taarruz', 'Schrot': 'Pompalı', 'Fern': 'Keskin',
   'Dauerfeuer, streut aus der Hüfte': 'Seri ateş, nişansız dağılır', 'Acht Kugeln, stark aus der Nähe': 'Sekiz saçma, yakında güçlü', 'Vierfach-Zoom, ein Schuss sitzt': '4x dürbün, tek atış yeter',
 };
