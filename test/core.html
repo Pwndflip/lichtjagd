@@ -1,0 +1,4 @@
+<script>const w=new Worker('../dist/worker.js');let n=0;const p={};w.onmessage=e=>{p[e.data.id](e.data)};
+window.call=(op,arg,tr=[])=>new Promise(r=>{p[++n]=r;w.postMessage({id:n,op,arg},tr)});
+window.shot=async(url,cx,cy,size,points,all,filter)=>{const i=new Image;i.src=url;await i.decode();const c=document.createElement('canvas');c.width=c.height=size;const g=c.getContext('2d');g.filter=filter||'none';g.drawImage(i,size/2-cx,size/2-cy);
+const b=await createImageBitmap(c);return (await call('analyze',{img:b,size,focal:900,points,all},[b]))}</script>

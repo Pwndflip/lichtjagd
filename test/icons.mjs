@@ -1,0 +1,4 @@
+import { chromium } from '/opt/node22/lib/node_modules/playwright/index.mjs'; import fs from 'fs';
+const f = fs.readFileSync('node_modules/@fontsource/sofia-sans-extra-condensed/files/sofia-sans-extra-condensed-latin-800-italic.woff2').toString('base64');
+const b = await chromium.launch(); for (const [n, s, k] of [['icon-180', 180, 1], ['icon-192', 192, 1], ['icon-512', 512, 1], ['icon-mask', 512, 0.78]]) { const p = await b.newPage({ viewport: { width: s, height: s } });
+await p.setContent(`<body style="margin:0;background:#ff5a1f"><svg viewBox="0 0 100 100" width="${s}" height="${s}"><g transform="translate(50 50) scale(${k})" fill="none" stroke="#17120f" stroke-width="9"><circle r="27"/><path d="M0-43v21M0 43V22M-43 0h21M43 0H22" stroke-linecap="round"/><circle r="5.5" fill="#fff4ea" stroke="none"/></g></svg>`); await p.screenshot({ path: `static/${n}.png` }); } await b.close();

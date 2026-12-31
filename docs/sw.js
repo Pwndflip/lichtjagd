@@ -1,0 +1,12 @@
+const V = 'lj-ec2752114e', FILES = ["./","app.js","fonts/sofia-sans-extra-condensed-latin-800-italic.woff2","fonts/sofia-sans-extra-condensed-latin-800-normal.woff2","fonts/sofia-sans-latin-400-normal.woff2","fonts/sofia-sans-latin-600-normal.woff2","icon-180.png","icon-192.png","icon-512.png","icon-mask.png","index.html","manifest.webmanifest","models/person.tflite","models/pose.task","style.css","wasm/vision_wasm_internal.js","wasm/vision_wasm_internal.wasm","worker.js"];
+const BIG = /^(wasm|models)\//; // große Dateien erst beim ersten Laden ablegen
+self.addEventListener('install', (e) => { e.waitUntil(caches.open(V).then((c) => c.addAll(FILES.filter((f) => !BIG.test(f)).map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())); });
+self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((k) => Promise.all(k.filter((x) => x.startsWith('lj-') && x !== V && x !== 'lj-big1').map((x) => caches.delete(x)))).then(() => self.clients.claim())); });
+self.addEventListener('fetch', (e) => {
+  const u = new URL(e.request.url); if (e.request.method !== 'GET' || u.origin !== location.origin) return;
+  const big = /\/(wasm|models)\//.test(u.pathname);
+  e.respondWith((async () => {
+    const c = await caches.open(big ? 'lj-big1' : V), hit = await c.match(e.request, { ignoreSearch: true }); if (hit) return hit;
+    const r = await fetch(e.request); if (r.status === 200) c.put(e.request, r.clone()).catch(() => {}); return r;
+  })());
+});

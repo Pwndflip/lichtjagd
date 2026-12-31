@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Lichtjagd</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="description" content="Lasertag mit der Handykamera. Raum öffnen, Freunde einladen, losspielen.">
+<meta name="theme-color" content="#ff5a1f">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Lichtjagd">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="game" hidden>
+  <video id="video" playsinline muted autoplay></video>
+  <canvas id="gl"></canvas>
+  <div id="hud"></div>
+</div>
+<main id="ui"></main>
+<div id="toast" role="status"></div>
+<script src="app.js" defer></script>
+</body>
+</html>

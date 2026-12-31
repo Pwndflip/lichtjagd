@@ -1,0 +1,53 @@
+// Verbindung zwischen Spiel und Bilderkennung. Bevorzugt ein Worker, sonst im Hauptthread.
+export const vision = {
+  ready: false, busy: false, ms: 120, _p: null, _w: null, _core: null, _n: 0, _cb: new Map(),
+  load() { return this._p ||= this._load().catch((e) => { this._p = null; throw e; }); },
+  async _load() {
+    const base = new URL('./', location.href.split('#')[0].split('?')[0]).href;
+    try {
+      if (typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') throw new Error('kein Worker');
+      this._w = new Worker(base + 'worker.js');
+      this._w.onmessage = ({ data }) => { const c = this._cb.get(data.id); this._cb.delete(data.id); data.err ? c[1](new Error(data.err)) : c[0](data.res); };
+      this._w.onerror = (e) => { for (const c of this._cb.values()) c[1](new Error(e.message || 'Worker')); this._cb.clear(); };
+      await this._call('load', base);
+    } catch (e) {
+      console.warn('Worker geht nicht, nutze Hauptthread:', e.message);
+      this._w?.terminate(); this._w = null;
+      this._core = await import('./core.js'); await this._core.load(base);
+    }
+    this.ready = true;
+  },
+  _call(op, arg, tr = []) { return new Promise((a, b) => { this._cb.set(++this._n, [a, b]); this._w.postMessage({ id: this._n, op, arg }, tr); }); },
+  // Mittiges Quadrat des aktuellen Kamerabilds festhalten (genau im Moment des Schusses)
+  async grab(video) {
+    const vw = video.videoWidth, vh = video.videoHeight, size = Math.min(vw, vh);
+    if (!size) return null;
+    const x = (vw - size) >> 1, y = (vh - size) >> 1, focal = 0.8 * Math.max(vw, vh);
+    if (this._w) return { img: await createImageBitmap(video, x, y, size, size), size, focal };
+    const c = document.createElement('canvas'); c.width = c.height = size;
+    c.getContext('2d').drawImage(video, x, y, size, size, 0, 0, size, size);
+    return { img: c, size, focal };
+  },
+  async analyze(frame, points, all) {
+    this.busy = true;
+    try {
+      const arg = { ...frame, points, all };
+      const r = this._w ? await this._call('analyze', arg, [frame.img]) : this._core.analyze(arg);
+      this.ms = this.ms * 0.8 + r.ms * 0.2; return r;
+    } finally { this.busy = false; }
+  },
+};
+
+export const camera = {
+  stream: null,
+  async start(video) {
+    if (!this.stream || this.stream.getVideoTracks()[0]?.readyState !== 'live') {
+      if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error('no camera'), { name: 'NoApi' });
+      this.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } } });
+    }
+    if (video.srcObject !== this.stream) video.srcObject = this.stream;
+    await video.play().catch(() => {});
+    if (!video.videoWidth) await new Promise((r) => { video.addEventListener('loadeddata', r, { once: true }); setTimeout(r, 4000); });
+  },
+  stop() { this.stream?.getTracks().forEach((t) => t.stop()); this.stream = null; },
+};
