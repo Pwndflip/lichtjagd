@@ -1,8 +1,10 @@
 import qrcode from 'qrcode-generator';
+import jsQR from 'jsqr';
 import { vision, camera } from './vision.js';
 import { Net, cleanCode } from './net.js';
 import { Host } from './host.js';
 import { scene } from './scene.js';
+import { holes } from './holes.js';
 import { Identifier, best } from './ident.js';
 import { T, TN, getLang, setLang, missing } from './i18n.js';
 import { sfx, buzz, unlock } from './audio.js';
@@ -31,10 +33,10 @@ const standalone = matchMedia('(display-mode: standalone),(display-mode: fullscr
 const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; if (view === 'home') home(); });
 
-function show(v, ...n) { view = v; ui.hidden = false; game.hidden = true; stopLoop(); ui.replaceChildren(h('div', { cls: 'wrap ' + v }, ...n)); }
-function home() {
-  leaveNet(); camera.stop();
-  const code = cleanCode(location.hash.slice(1));
+function show(v, ...n) { view = v; ui.hidden = false; stopLoop(); camera.stop(video); game.hidden = true; ui.replaceChildren(h('div', { cls: 'wrap ' + v }, ...n)); }
+function home(given) {
+  leaveNet();
+  const code = typeof given === 'string' ? given : cleanCode(location.hash.slice(1));
   const name = h('input', { value: me.name, maxlength: 12, placeholder: T('So sehen dich die anderen'), autocomplete: 'off', oninput: (e) => { me.name = e.target.value.trim(); store.set('lj-name', me.name); } });
   const inp = h('input', { value: code, maxlength: 5, placeholder: T('Raumcode'), 'aria-label': T('Raumcode'), autocapitalize: 'characters', autocomplete: 'off', spellcheck: 'false', onkeydown: (e) => e.key === 'Enter' && join(inp.value) });
   show('home',
@@ -42,13 +44,16 @@ function home() {
     h('label', { cls: 'field' }, T('Dein Name'), name),
     code ? null : h('button', { cls: 'btn', onclick: create }, T('Raum öffnen')),
     h('div', { cls: 'join' }, inp, h('button', { cls: 'btn' + (code ? '' : ' two'), onclick: () => join(inp.value) }, T('Mitspielen'))),
+    h('button', { cls: 'btn two', onclick: scanCode }, T('QR-Code scannen')),
     h('button', { cls: 'btn line', onclick: solo }, T('Allein gegen Drohnen')),
     !standalone && (installEvt
       ? h('button', { cls: 'link', onclick: async () => { installEvt.prompt(); await installEvt.userChoice; installEvt = null; home(); } }, T('Zum Startbildschirm hinzufügen'))
       : h('p', { cls: 'note' }, h('b', {}, T('Als App: ')), ios ? T('Auf Teilen tippen, dann „Zum Home-Bildschirm“.') : T('Im Browsermenü „Zum Startbildschirm hinzufügen“ wählen.'))),
     h('p', { cls: 'note' }, T('Spielt drinnen oder im eigenen Garten, nur mit Leuten, die mitmachen. Nicht rennen, auf Stufen und Möbel achten. Es gibt helle Lichtblitze.')));
 }
-const need = () => { if (!me.name) { toast(T('Gib zuerst deinen Namen ein')); ui.querySelector('.field input')?.focus(); return true; } unlock(); };
+const need = () => { if (!me.name) { toast(T('Gib zuerst deinen Namen ein')); ui.querySelector('.field input')?.focus(); return true; } unlock(); motion(); };
+// Bewegungssensor: hält Einschusslöcher auch außerhalb des Bildes an ihrem Platz
+let motionP; const motion = () => (motionP ||= typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission ? DeviceOrientationEvent.requestPermission().then((x) => { if (x !== 'granted') motionP = null; return x; }, () => { motionP = null; return 'denied'; }) : Promise.resolve('granted'));
 function wait(text) { show('wait', h('h2', { cls: 'big', style: 'font-size:52px' }, text), h('div', { cls: 'bar run' }, h('i')), h('button', { cls: 'link', onclick: home }, T('Abbrechen'))); }
 let attempt = 0;
 async function create() {
@@ -123,25 +128,43 @@ function lobby() {
     h('div', {}, h('p', { cls: 'label' }, T('Deine Waffe, dazu immer die Pistole')), h('div', { cls: 'guns' }, ['smg', 'shotgun', 'sniper'].map((k) => h('button', { 'aria-pressed': String(k === primary), onclick: () => { primary = k; store.set('lj-gun', k); lobby(); } }, h('b', {}, T(WEAPONS[k].name)), T(WEAPONS[k].note))))),
     host ? h('button', { cls: 'btn', disabled: ids.length < 2 || !teamsOk || (many && open.length > 0) || (many && !P()[me.id].scan), onclick: () => host.start() }, ids.length < 2 ? T('Warte auf Mitspieler') : !teamsOk ? T('Beide Teams brauchen Spieler') : many && (open.length || !P()[me.id].scan) ? T('Erst alle scannen') : T('Runde starten'))
       : h('p', { cls: 'lead' }, T('{0} startet die Runde.', P()[S.host]?.name || T('Der Host'))));
-  document.scrollingElement.scrollTop = y; prep();
+  document.scrollingElement.scrollTop = y;
 }
-// Kamera und Sensoren brauchen einmal einen Fingertipp
-let armed = false; function prep() { if (armed) return; ui.addEventListener('click', async () => { if (armed) return; armed = true; unlock(); try { await camera.start(video); } catch (e) { armed = false; camFail(e); } }, { once: true }); }
-const camFail = (e) => toast(e.name === 'NotAllowedError' ? T('Kamera ist blockiert. Erlaube sie in den Browser-Einstellungen und lade neu.') : e.name === 'NoApi' ? T('Dieser Browser gibt die Kamera nicht frei. Öffne den Link in Safari oder Chrome.') : T('Kamera lässt sich nicht öffnen. Nutzt sie eine andere App?'), 5500);
+const camText = (e) => (e.name === 'NoFrames' ? T('Die Kamera liefert kein Bild. Schließ die App ganz und öffne sie neu. Klappt es dann immer noch nicht, spiel im Browser weiter.') : e.name === 'NotAllowedError' ? T('Kamera ist blockiert. Erlaube sie in den Browser-Einstellungen und lade neu.') : e.name === 'NoApi' ? T('Dieser Browser gibt die Kamera nicht frei. Öffne den Link in Safari oder Chrome.') : T('Kamera lässt sich nicht öffnen. Nutzt sie eine andere App?') + ' (' + e.name + ')');
+const camFail = (e) => e.name !== 'Stopped' && toast(camText(e), 8000);
 async function share(url) { try { if (navigator.share) await navigator.share({ title: 'Lichtjagd', text: T('Spiel mit, Raum {0}', net.code), url }); else { await navigator.clipboard.writeText(url); toast(T('Link kopiert')); } } catch {} }
 
 // ---------- Scannen ----------
 let scanRun = 0;
+function camView(v) { stopLoop(); view = v; ui.hidden = true; game.hidden = false; $('#gl').hidden = true; if (scene.world) holes.clear(); video.style.transform = ''; }
+// Fehler bleibt stehen, damit man ihn lesen und einen Screenshot machen kann
+function problem(text, again, back) { hud.replaceChildren(h('div', { cls: 'prob' }, h('p', {}, text), h('button', { cls: 'btn', onclick: again }, T('Nochmal versuchen')), h('button', { cls: 'btn two', onclick: back }, T('Zurück')))); }
+async function scanCode() {
+  unlock(); const run = ++scanRun, back = () => { scanRun++; home(); }; camView('qr');
+  const text = h('div', { cls: 'scantext' }, T('Halte den QR-Code vom anderen Handy in den Rahmen'));
+  hud.replaceChildren(h('div', { cls: 'scan qr' }), text, h('button', { cls: 'menu', onclick: back }, T('Abbrechen')));
+  try { await camera.start(video); } catch (e) { if (run === scanRun) problem(camText(e), scanCode, back); return; }
+  const c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
+  while (run === scanRun) {
+    const s = Math.min(video.videoWidth, video.videoHeight); if (s) {
+      const n = c.width = c.height = Math.min(600, s); g.drawImage(video, (video.videoWidth - s) / 2, (video.videoHeight - s) / 2, s, s, 0, 0, n, n);
+      const q = jsQR(g.getImageData(0, 0, n, n).data, n, n), hash = q?.data.split('#')[1], code = hash && cleanCode(hash);
+      if (code?.length === 5) { scanRun++; sfx.ready(); buzz(60); home(code); if (me.name) join(code); else need(); return; }
+      if (q) text.textContent = T('Das ist kein Raumcode von Lichtjagd');
+    }
+    await new Promise((r) => setTimeout(r, 130));
+  }
+}
 async function scan(target) {
-  unlock(); const run = ++scanRun, name = P()[target].name; view = 'scan'; ui.hidden = true; game.hidden = false; scene.hidden = true; $('#gl').hidden = true; video.style.transform = '';
+  unlock(); const run = ++scanRun, name = P()[target].name; camView('scan');
   const frame = h('div', { cls: 'scan' }), text = h('div', { cls: 'scantext' }, T('Einen Moment …'));
   const done = () => { if (run !== scanRun) return; scanRun++; $('#gl').hidden = false; S ? (S.phase === 'lobby' ? lobby() : receive({ t: 'state', s: S })) : home(); };
   hud.replaceChildren(frame, text, h('button', { cls: 'menu', onclick: done }, T('Abbrechen')));
-  try { await camera.start(video); armed = true; } catch (e) { camFail(e); return done(); }
-  try { if (!vision.ready) text.textContent = T('Erkennung wird geladen (einmalig etwa 24 MB) …'); await vision.load(); } catch { toast(T('Erkennung konnte nicht geladen werden. Prüfe dein Internet.'), 5000); return done(); }
+  try { await camera.start(video); } catch (e) { if (run === scanRun) problem(camText(e), () => scan(target), done); return; }
+  try { if (!vision.ready) text.textContent = T('Erkennung wird geladen (einmalig etwa 24 MB) …'); await vision.load(); } catch (e) { if (run === scanRun) problem(T('Erkennung konnte nicht geladen werden. Prüfe dein Internet.') + ' (' + e.message.slice(0, 80) + ')', () => scan(target), done); return; }
   const got = []; const N = 12;
   while (run === scanRun && got.length < N && S) {
-    const t0 = performance.now(), f = await vision.grab(video), r = f && await vision.analyze(f, []);
+    const t0 = performance.now(); let r; try { const f = await vision.grab(video); r = f && await vision.analyze(f, []); } catch (e) { if (run === scanRun) problem(T('Die Erkennung läuft auf diesem Handy nicht.') + ' (' + String(e.message).slice(0, 80) + ')', () => scan(target), done); return; }
     const p = r?.persons.find((q) => q.pose && q.sig[0] && q.box[0] < 0.5 && q.box[0] + q.box[2] > 0.5);
     frame.classList.toggle('on', !!p);
     if (p) { got.push(p.sig); sfx.tap(); }
@@ -180,7 +203,7 @@ async function enter() {
   vision.load().catch(() => toast(T('Erkennung konnte nicht geladen werden. Lade die Seite neu.'), 6000));
 }
 function begin() {
-  ui.hidden = true; game.hidden = false; $('#gl').hidden = false; if (!scene.world) scene.init($('#gl')); scene.clear();
+  ui.hidden = true; game.hidden = false; $('#gl').hidden = false; if (!scene.world) { scene.init($('#gl')); holes.init($('#holes')); } scene.clear(); holes.clear();
   buildHud(); arm(); G.on = true; G.zoom = 1; ident = new Identifier(); jobs = []; setGun(primary, true); scene.accent('#ff5a1f'); resize();
   const el = document.documentElement; if (!standalone && !ios && el.requestFullscreen && !document.fullscreenElement) el.requestFullscreen().then(() => screen.orientation?.lock?.('landscape')).catch(() => {}); else screen.orientation?.lock?.('landscape')?.catch?.(() => {});
   navigator.wakeLock?.request('screen').then((l) => { lock = l; }).catch(() => {});
@@ -199,9 +222,13 @@ function fire() {
   if (!w.auto) G.trigger = false;
   const spread = (w.spread || 0) * (G.ads ? 0.35 : 1), pts = Array.from({ length: w.pellets || 1 }, () => rnd(spread));
   if (!a.n) setTimeout(() => { if (G.on && A() === a && !a.n) reload(); }, 350);
-  if (G.solo) return soloShot(pts, w);
-  shoot({ w: G.w, pts });
+  const size = w.kick > 2.5 ? 1.5 : w.pellets ? 0.75 : 1;
+  if (G.solo) { const free = pts.filter(([x, y]) => !scene.ray(...onScreen(x, y))); holes.shoot(video, scene.q, scene.sensor, free, size, false); return soloShot(pts, w); }
+  // Steht vielleicht jemand im Fadenkreuz? Dann erst zeigen, wenn klar ist, dass der Schuss vorbeiging.
+  const wait = vision.ready && performance.now() - (G.near || 0) < 700; shoot({ w: G.w, pts, holes: holes.shoot(video, scene.q, scene.sensor, pts, size, wait) });
 }
+// Bildanteil -> Anteil der Bildschirmhöhe
+const onScreen = (x, y) => { const vw = video.videoWidth || 1280, vh = video.videoHeight || 720, k = (Math.max(innerWidth / vw, innerHeight / vh) * G.zoom * Math.min(vw, vh)) / innerHeight; return [x * k, y * k]; };
 function throwGear(k) {
   if (!playing() || !G[k]) return; G[k] = 0; E[k === 'nade' ? 'nade' : 'flashb'].disabled = true; sfx[k === 'nade' ? 'boom' : 'flash'](); buzz(70); scene.kick(1.5);
   if (G.solo) { if (k === 'nade') for (const d of [...scene.drones]) hurtDrone(d, 200); else for (const d of scene.drones) d.charge = -6; return; }
@@ -220,6 +247,8 @@ async function drain() {
 }
 const others = () => Object.entries(P()).filter(([i]) => i !== me.id).map(([i]) => ({ id: i, samples: sigs[i] }));
 function judge(j, r) {
+  let n = 1; if (r.persons.length) G.near = performance.now();
+  for (const s of j.shots) for (const p of s.holes || s.pts.map(() => null)) { const k = n++; if (p) { if (r.persons.some((q) => q.zones[k])) holes.drop(p); else if (p.wait) holes.show(p); } }
   if (!G.on || !S || S.phase !== 'play') return; const ids = r.persons.map((p) => ident.who(p, others(), j.t));
   if (j.gear) { const hits = [...new Set(ids.map((x) => x.id).filter((i) => i && foe(i)))].map((i) => ({ id: i })); if (hits.length) { toHost('hit', { hits, gear: j.gear }); if (j.gear === 'nade') { pop(200); mark(); } else toast(T('Geblendet: {0}', hits.map((x) => P()[x.id].name).join(', ')), 1200); } else toast(T('Niemand im Bild'), 1000); return; }
   let o = 1;
@@ -251,7 +280,7 @@ async function watch(run) {
     if (!G.solo && vision.ready && !jobs.length && !vision.busy && S?.phase === 'play' && mine()?.alive && video.videoWidth) {
       try {
         const f = await vision.grab(video), r = f && !jobs.length && await vision.analyze(f, []);
-        if (r && run === watchRun && S) { const p = r.persons[0], on = p?.zones[0], t = p && ident.who(p, others()); E.cross.classList.toggle('on', !!(on && t.id && foe(t.id))); if (!sayT) E.name.textContent = on ? (t.id ? P()[t.id]?.name || '' : t.why === 'similar' ? T('Nicht eindeutig') : '') : ''; }
+        if (r && run === watchRun && S) { if (r.persons.length) G.near = performance.now(); const p = r.persons[0], on = p?.zones[0], t = p && ident.who(p, others()); E.cross.classList.toggle('on', !!(on && t.id && foe(t.id))); if (!sayT) E.name.textContent = on ? (t.id ? P()[t.id]?.name || '' : t.why === 'similar' ? T('Nicht eindeutig') : '') : ''; }
       } catch (e) { console.warn(e); }
     }
     await new Promise((r) => setTimeout(r, Math.min(320, Math.max(60, vision.ms * 0.8))));
@@ -295,6 +324,7 @@ function tick(t) {
     }
     E.out.style.opacity = alive ? 0 : 0.8; if (!alive) { E.cross.classList.remove('on'); if (!sayT) E.name.textContent = ''; }
   }
+  holes.frame(dt, video, scene.q, scene.sensor, G.zoom, w, hh);
   scene.frame(dt, { ads: G.ads, solo: G.solo, onShot: droneAct, hide: sc || !alive });
 }
 function result() {
@@ -308,9 +338,9 @@ function result() {
 
 // ---------- Allein gegen Drohnen ----------
 async function solo() {
-  unlock(); const motion = typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission ? DeviceOrientationEvent.requestPermission().catch(() => 'denied') : null;
+  unlock(); const mo = motion();
   leaveNet(); view = 'solo'; G.solo = true; begin(); Object.assign(G, { hp: HP, wave: 0, score: 0, calm: performance.now() + 1500 }); setHp(HP);
-  camera.start(video).catch(camFail); if (motion && (await motion) !== 'granted') toast(T('Ohne Bewegungssensor: zieh mit dem Finger, um dich umzusehen'), 5000);
+  camera.start(video).catch(camFail); if ((await mo) !== 'granted') toast(T('Ohne Bewegungssensor: zieh mit dem Finger, um dich umzusehen'), 5000);
 }
 function soloTick(dt, now) {
   if (G.hp <= 0) return;
@@ -321,7 +351,7 @@ function soloTick(dt, now) {
   const a = scene.hint(); E.hint.hidden = a == null; if (a != null) E.hint.style.transform = `rotate(${a}rad)`;
   E.cross.classList.toggle('on', !!scene.ray()); const k = G.wave + '/' + G.score; if (k !== E.clock.k) { E.clock.k = k; E.clock.replaceChildren(String(G.score), h('small', {}, T('Welle {0}', Math.max(1, G.wave)))); }
 }
-function soloShot(pts, w) { const by = new Map(); for (const [x, y] of pts) { const d = scene.ray(x * G.zoom, y * G.zoom); if (d) by.set(d, (by.get(d) || 0) + 1); } for (const [d, n] of by) hurtDrone(d, w.dmg * n); }
+function soloShot(pts, w) { const by = new Map(); for (const [x, y] of pts) { const d = scene.ray(...onScreen(x, y)); if (d) by.set(d, (by.get(d) || 0) + 1); } for (const [d, n] of by) hurtDrone(d, w.dmg * n); }
 function hurtDrone(d, n) { d.hp -= n; pop(n); mark(); sfx.hit(); if (d.hp <= 0) { scene.kill(d); sfx.boom(); G.score += d.boss ? 500 : 100; if (!scene.drones.length) G.calm = performance.now() + 1800; } else scene.burst(d.g.position, '#ffffff', 6, 0.5); }
 function droneAct(k, d) {
   if (view !== 'solo' || G.hp <= 0) return; if (k === 'charge') return sfx.charge();
@@ -330,17 +360,17 @@ function droneAct(k, d) {
 }
 
 // ---------- Drumherum ----------
-function resize() { if (scene.world) scene.size(innerWidth, innerHeight); }
+function resize() { if (scene.world) { scene.size(innerWidth, innerHeight); holes.size(innerWidth, innerHeight); } }
 addEventListener('resize', resize); addEventListener('orientationchange', () => setTimeout(resize, 250));
 addEventListener('deviceorientation', (e) => scene.orient(e));
 game.addEventListener('contextmenu', (e) => e.preventDefault()); document.addEventListener('gesturestart', (e) => e.preventDefault());
 game.addEventListener('pointermove', (e) => { if (e.buttons && G.solo && !e.target.closest('button')) scene.drag(e.movementX, e.movementY); });
 addEventListener('keydown', (e) => { if (!G.on || e.repeat) return; ({ ' ': () => { G.trigger = true; fire(); }, r: reload, q: () => setGun(G.w === 'pistol' ? primary : 'pistol'), e: () => { G.ads = !G.ads; }, g: () => throwGear('nade'), f: () => throwGear('flash') })[e.key]?.(); }); addEventListener('keyup', (e) => { if (e.key === ' ') G.trigger = false; });
-document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (G.on) { camera.start(video).catch(camFail); navigator.wakeLock?.request('screen').then((l) => { lock = l; }).catch(() => {}); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (G.on || view === 'scan' || view === 'qr') { camera.start(video).catch(camFail); navigator.wakeLock?.request('screen').then((l) => { lock = l; }).catch(() => {}); } });
 addEventListener('pagehide', () => { if (!host && S && net) net.send('bye'); });
 if ('serviceWorker' in navigator && location.protocol === 'https:') { // neue Version sofort zeigen, solange man noch im Menü ist
   const had = navigator.serviceWorker.controller; navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && view === 'home') location.reload(); });
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
-if (['localhost', '127.0.0.1'].includes(location.hostname)) window.LJ = { missing, G, scene, vision, get S() { return S; }, get sigs() { return sigs; }, get host() { return host; }, get view() { return view; }, get net() { return net; } };
+if (['localhost', '127.0.0.1'].includes(location.hostname)) window.LJ = { missing, holes, G, scene, vision, get S() { return S; }, get sigs() { return sigs; }, get host() { return host; }, get view() { return view; }, get net() { return net; } };
 home();

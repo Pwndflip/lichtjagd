@@ -1,0 +1,12 @@
+// Kamerafahrt über ein Foto mit bekannter Bewegung: wie weit wandern die Löcher weg?
+import { Tracker } from '../src/tracker.js'; import { execFileSync } from 'child_process';
+const IW = 810, IH = 1080, img = execFileSync('ffmpeg', ['-v', 'error', '-i', '/tmp/img/bus.jpg', '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], { maxBuffer: 1e8 }), W = 320, H = 180;
+const cam = (n, f) => n === 'schwenk' ? [400 + 170 * Math.sin(f / 18), 540 + 90 * Math.sin(f / 13), 1, 0.04 * Math.sin(f / 9)] : n === 'näher' ? [420, 520, 1 + f / 110, 0] : n === 'zurück' ? [420, 520, 1.9 - f / 130, 0] : [400 + 120 * Math.sin(f / 6), 560, 1 + 0.2 * Math.sin(f / 25), 0.08 * Math.sin(f / 10)];
+const frame = (n, f) => { const [cx, cy, z, r] = cam(n, f), g = new Uint8Array(W * H), k = 1.35 / z, c = Math.cos(r) * k, s = Math.sin(r) * k, br = 1 + 0.12 * Math.sin(f / 20); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const u = x - W / 2, v = y - H / 2, X = Math.max(0, Math.min(IW - 2, cx + u * c - v * s)), Y = Math.max(0, Math.min(IH - 2, cy + u * s + v * c)), i = X | 0, j = Y | 0, a = X - i, b = Y - j, o = j * IW + i; g[y * W + x] = Math.max(0, Math.min(255, ((img[o] * (1 - a) + img[o + 1] * a) * (1 - b) + (img[o + IW] * (1 - a) + img[o + IW + 1] * a) * b) * br + (Math.random() - 0.5) * 9)); } return g; };
+const proj = (n, f, X, Y) => { const [cx, cy, z, r] = cam(n, f), k = z / 1.35, dx = X - cx, dy = Y - cy; return [W / 2 + (dx * Math.cos(r) + dy * Math.sin(r)) * k, H / 2 + (-dx * Math.sin(r) + dy * Math.cos(r)) * k]; };
+for (const n of ['schwenk', 'näher', 'zurück', 'schnell']) {
+  const t = new Tracker(), P = []; let ms = 0; t.step(frame(n, 0), W, H);
+  for (const [x, y] of [[90, 60], [160, 90], [230, 120], [200, 50], [120, 130]]) { const [cx, cy, z, r] = cam(n, 0), k = 1.35 / z, u = x - W / 2, v = y - H / 2; P.push([cx + (u * Math.cos(r) - v * Math.sin(r)) * k, cy + (u * Math.sin(r) + v * Math.cos(r)) * k]); t.add(x, y); }
+  const e = []; for (let f = 1; f <= 90; f++) { const g = frame(n, f), a = performance.now(); t.step(g, W, H); ms += performance.now() - a; t.pts.forEach((p, i) => { const [x, y] = proj(n, f, ...P[i]); if (x > 10 && y > 10 && x < W - 10 && y < H - 10) e.push(Math.hypot(x - p.x, y - p.y)); }); }
+  e.sort((a, b) => a - b); console.log(n.padEnd(8), 'Fehler Mitte', e[e.length >> 1].toFixed(2), 'px, 90%', e[(e.length * 0.9) | 0].toFixed(2), 'px, max', e.at(-1).toFixed(2), 'von 320;', (ms / 90).toFixed(1), 'ms');
+}

@@ -23,10 +23,10 @@ export const vision = {
     const vw = video.videoWidth, vh = video.videoHeight, size = Math.min(vw, vh);
     if (!size) return null;
     const x = (vw - size) >> 1, y = (vh - size) >> 1, focal = 0.8 * Math.max(vw, vh);
-    if (this._w) return { img: await createImageBitmap(video, x, y, size, size), size, focal };
-    const c = document.createElement('canvas'); c.width = c.height = size;
+    // Umweg über ein Canvas, weil Safari Kamerabilder nicht immer direkt umwandelt
+    const c = this._w ? (this._c ||= document.createElement('canvas')) : document.createElement('canvas'); if (c.width !== size) c.width = c.height = size;
     c.getContext('2d').drawImage(video, x, y, size, size, 0, 0, size, size);
-    return { img: c, size, focal };
+    return { img: this._w ? await createImageBitmap(c) : c, size, focal };
   },
   async analyze(frame, points, all) {
     this.busy = true;
@@ -38,16 +38,34 @@ export const vision = {
   },
 };
 
+const err = (name) => Object.assign(new Error(name), { name });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// iPhone-Regeln: nie zwei Kameraanfragen gleichzeitig (die zweite schaltet die erste stumm),
+// nur bei sichtbarem Video starten, und prüfen ob wirklich Bilder ankommen.
 export const camera = {
-  stream: null,
-  async start(video) {
-    if (!this.stream || this.stream.getVideoTracks()[0]?.readyState !== 'live') {
-      if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error('no camera'), { name: 'NoApi' });
-      this.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } } });
+  stream: null, _p: null, _run: 0,
+  live() { const t = this.stream?.getVideoTracks()[0]; return !!t && t.readyState === 'live' && !t.muted; },
+  start(video) { return this._p ||= this._start(video).finally(() => { this._p = null; }); },
+  async _start(video) {
+    if (!navigator.mediaDevices?.getUserMedia) throw err('NoApi');
+    document.activeElement?.blur?.();
+    for (let i = 0; i < 2; i++) {
+      if (!this.live()) {
+        this._off(video); const run = this._run;
+        const s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } } });
+        if (run !== this._run) { s.getTracks().forEach((t) => t.stop()); throw err('Stopped'); }
+        this.stream = s;
+      }
+      if (video.srcObject !== this.stream) video.srcObject = this.stream;
+      video.muted = true; video.playsInline = true;
+      const run = this._run; Promise.resolve(video.play()).catch(() => {});
+      const t0 = video.currentTime; // kommen Bilder an?
+      for (let w = 0; w < 35; w++) { if (run !== this._run) throw err('Stopped'); if (video.videoWidth && video.currentTime !== t0) return; if (video.paused && w % 8 === 7) video.play().catch(() => {}); await sleep(100); }
+      if (video.videoWidth && !video.paused && this.live() && video.readyState >= 3) return;
+      this._off(video);
     }
-    if (video.srcObject !== this.stream) video.srcObject = this.stream;
-    await video.play().catch(() => {});
-    if (!video.videoWidth) await new Promise((r) => { video.addEventListener('loadeddata', r, { once: true }); setTimeout(r, 4000); });
+    throw err('NoFrames');
   },
-  stop() { this.stream?.getTracks().forEach((t) => t.stop()); this.stream = null; },
+  _off(video) { this.stream?.getTracks().forEach((t) => t.stop()); this.stream = null; if (video?.srcObject) video.srcObject = null; },
+  stop(video) { this._run++; this._off(video); },
 };
