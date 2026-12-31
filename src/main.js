@@ -50,7 +50,8 @@ function home(given) {
     !standalone && (installEvt
       ? h('button', { cls: 'link', onclick: async () => { installEvt.prompt(); await installEvt.userChoice; installEvt = null; home(); } }, T('Zum Startbildschirm hinzufügen'))
       : h('p', { cls: 'note' }, h('b', {}, T('Als App: ')), ios ? T('Auf Teilen tippen, dann „Zum Home-Bildschirm“.') : T('Im Browsermenü „Zum Startbildschirm hinzufügen“ wählen.'))),
-    h('p', { cls: 'note' }, T('Spielt drinnen oder im eigenen Garten, nur mit Leuten, die mitmachen. Nicht rennen, auf Stufen und Möbel achten. Es gibt helle Lichtblitze.')));
+    h('p', { cls: 'note' }, T('Spielt drinnen oder im eigenen Garten, nur mit Leuten, die mitmachen. Nicht rennen, auf Stufen und Möbel achten. Es gibt helle Lichtblitze.')),
+    h('a', { cls: 'link', href: 'credits.html' }, T('Waffenmodelle: Quellen')));
 }
 const need = () => { if (!me.name) { toast(T('Gib zuerst deinen Namen ein')); ui.querySelector('.field input')?.focus(); return true; } unlock(); motion(); };
 // Bewegungssensor: hält Einschusslöcher auch außerhalb des Bildes an ihrem Platz
@@ -212,7 +213,7 @@ async function enter() {
 }
 function begin() {
   ui.hidden = true; game.hidden = false; stage(); $('#gl').hidden = false; if (!scene.world) { scene.init($('#gl')); holes.init($('#holes')); } scene.clear(); holes.clear();
-  buildHud(); arm(); G.on = true; G.zoom = 1; ident = new Identifier(); jobs = []; setGun(primary, true); scene.accent('#ff5a1f'); resize();
+  buildHud(); arm(); G.on = true; G.zoom = 1; ident = new Identifier(); jobs = []; setGun(primary, true); resize();
   const el = document.documentElement; if (!standalone && !ios && el.requestFullscreen && !document.fullscreenElement) el.requestFullscreen().then(() => screen.orientation?.lock?.('landscape')).catch(() => {}); else screen.orientation?.lock?.('landscape')?.catch?.(() => {});
   navigator.wakeLock?.request('screen').then((l) => { lock = l; }).catch(() => {});
   cancelAnimationFrame(loop); lastT = performance.now(); loop = requestAnimationFrame(tick); const r = ++watchRun; watch(r);
