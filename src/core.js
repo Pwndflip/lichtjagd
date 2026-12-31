@@ -9,30 +9,33 @@ const canvas = (n) => {
   return c.getContext('2d', { willReadFrequently: true });
 };
 
-export async function load(base) {
+export async function load({ base, delegate = 'CPU' }) {
   const files = await FilesetResolver.forVisionTasks(base + 'wasm');
   det = await ObjectDetector.createFromOptions(files, {
-    baseOptions: { modelAssetPath: base + 'models/person.tflite', delegate: 'CPU' },
+    baseOptions: { modelAssetPath: base + 'models/person.tflite', delegate },
     runningMode: 'IMAGE', scoreThreshold: 0.35, maxResults: 6, categoryAllowlist: ['person'],
   });
   pose = await PoseLandmarker.createFromOptions(files, {
-    baseOptions: { modelAssetPath: base + 'models/pose.task', delegate: 'CPU' },
+    baseOptions: { modelAssetPath: base + 'models/pose.task', delegate },
     runningMode: 'IMAGE', numPoses: 1, outputSegmentationMasks: true,
     minPoseDetectionConfidence: 0.4, minPosePresenceConfidence: 0.4,
   });
   detCtx = canvas(DET); poseCtx = canvas(POSE);
-  // Probelauf: scheitert er im Worker (ältere iPhones), wechselt die App in den Hauptthread
-  det.detect(detCtx.canvas); pose.detect(poseCtx.canvas).segmentationMasks?.forEach((m) => m.close());
+  // Probelauf mit einem Foto (NASA, gemeinfrei): manche iPhones rechnen ohne Fehlermeldung falsch
+  const img = await createImageBitmap(await (await fetch(base + 'models/probe.jpg')).blob());
+  const p = analyze({ img, w: 320, h: 320, focal: 256 }).persons[0];
+  if (!p) throw new Error('Probe: keine Person'); if (!p.pose || !p.zones[0]) throw new Error('Probe: kein Körper');
 }
 
-// Personen im mittigen Quadrat mit Seitenlänge side*size (Bildpixel-Koordinaten zurück)
-function detect(img, size, part) {
-  const s = size * part, o = (size - s) / 2;
-  detCtx.drawImage(img, o, o, s, s, 0, 0, DET, DET);
-  const k = s / DET;
-  return det.detect(detCtx.canvas).detections.map(({ boundingBox: b, categories }) => ({
-    x: o + b.originX * k, y: o + b.originY * k, w: b.width * k, h: b.height * k, score: categories[0].score,
-  }));
+// Personen in einem Ausschnitt um die Bildmitte (Seitenlänge s, darf über den Rand gehen)
+function detect(img, w, h, s) {
+  const x = (w - s) / 2, y = (h - s) / 2, k = s / DET;
+  detCtx.fillStyle = '#777'; detCtx.fillRect(0, 0, DET, DET);
+  detCtx.drawImage(img, 0, 0, w, h, -x / k, -y / k, w / k, h / k);
+  return det.detect(detCtx.canvas).detections.map(({ boundingBox: b, categories }) => {
+    const l = Math.max(0, x + b.originX * k), t = Math.max(0, y + b.originY * k);
+    return { x: l, y: t, w: Math.min(w, x + (b.originX + b.width) * k) - l, h: Math.min(h, y + (b.originY + b.height) * k) - t, score: categories[0].score };
+  }).filter((b) => b.w > 4 && b.h > 4);
 }
 const inside = (b, x, y, m = 0) => x > b.x - b.w * m && x < b.x + b.w * (1 + m) && y > b.y - b.h * m && y < b.y + b.h * (1 + m);
 
@@ -77,14 +80,14 @@ function outfit(px, isBody, regions) {
   });
 }
 
-function inspect(img, size, box, points, focal) {
+function inspect(img, iw, ih, box, points, focal) {
   const s = Math.max(box.w, box.h) * 1.25, ox = box.x + box.w / 2 - s / 2, oy = box.y + box.h / 2 - s / 2, k = POSE / s;
   poseCtx.fillStyle = '#777'; poseCtx.fillRect(0, 0, POSE, POSE);
   // Nur diese Person zeigen: alles neben der Box grau, sonst erwischt die Pose den Nachbarn
   const mx = box.w * 0.06, my = box.h * 0.04;
   poseCtx.save(); poseCtx.beginPath();
   poseCtx.rect((box.x - mx - ox) * k, (box.y - my - oy) * k, (box.w + 2 * mx) * k, (box.h + 2 * my) * k); poseCtx.clip();
-  poseCtx.drawImage(img, ox, oy, s, s, 0, 0, POSE, POSE); poseCtx.restore();
+  poseCtx.drawImage(img, 0, 0, iw, ih, -ox * k, -oy * k, iw * k, ih * k); poseCtx.restore();
   const px = poseCtx.getImageData(0, 0, POSE, POSE).data;
   const r = pose.detect(poseCtx.canvas);
   const local = points.map(([x, y]) => [(x - ox) * k, (y - oy) * k]);
@@ -129,18 +132,23 @@ function inspect(img, size, box, points, focal) {
   return out;
 }
 
-// img: quadratischer Mittelausschnitt der Kamera. points: Schusspunkte (Pixel, Mitte = size/2)
-export function analyze({ img, size, focal, points = [], all = false }) {
-  const t = performance.now(), c = size / 2;
-  points = [[c, c], ...points.map(([x, y]) => [c + x, c + y])];
+const iou = (a, b) => { const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y); return w > 0 && h > 0 ? (w * h) / Math.min(a.w * a.h, b.w * b.h) : 0; };
+// img: ganzes Kamerabild. points: Schusspunkte als Abstand zur Bildmitte. full: ganzes Bild absuchen (Scan, Granate)
+export function analyze({ img, w, h, focal, points = [], all = false, full = false }) {
+  const t = performance.now(), cx = w / 2, cy = h / 2, sq = Math.min(w, h), max = Math.max(w, h);
+  points = [[cx, cy], ...points.map(([x, y]) => [cx + x, cy + y])];
   const near = (b) => points.some(([x, y]) => inside(b, x, y, 0.06));
-  let boxes = detect(img, size, 1);
-  if (!boxes.some(near)) {                       // weit weg: mit 2,5-fach Lupe nochmal
-    const far = detect(img, size, 0.4).filter((b) => b.score > 0.4);
+  let boxes = detect(img, w, h, all || full ? max : sq);
+  if (!all && !full) {
+    const cut = (b) => near(b) && (h > w ? b.y < cy - sq * 0.47 || b.y + b.h > cy + sq * 0.47 : b.x < cx - sq * 0.47 || b.x + b.w > cx + sq * 0.47);
+    if (boxes.some(cut)) { const big = detect(img, w, h, max); boxes = boxes.map((b) => (cut(b) && big.find((g) => iou(g, b) > 0.6)) || b); } // Person ragt aus der Mitte heraus
+  }
+  if (!boxes.some(near)) {                       // weit weg: nochmal mit Lupe
+    const far = detect(img, w, h, full ? sq : sq * 0.4).filter((b) => b.score > 0.4);
     if (far.length) boxes = boxes.filter((b) => !far.some((f) => inside(b, f.x + f.w / 2, f.y + f.h / 2))).concat(far);
   }
   const pick = (all ? boxes : boxes.filter(near)).sort((a, b) => b.score - a.score).slice(0, all ? 4 : 2);
-  const persons = pick.map((box) => ({ box: [box.x / size, box.y / size, box.w / size, box.h / size], score: box.score, ...inspect(img, size, box, points, focal) }));
+  const persons = pick.map((box) => ({ box: [box.x / w, box.y / h, box.w / w, box.h / h], score: box.score, ...inspect(img, w, h, box, points, focal) }));
   persons.sort((a, b) => b.zones.filter(Boolean).length - a.zones.filter(Boolean).length || a.dist - b.dist);
-  return { persons, ms: performance.now() - t };
+  return { persons, seen: boxes.length, ms: performance.now() - t };
 }

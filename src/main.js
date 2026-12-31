@@ -157,18 +157,22 @@ async function scanCode() {
 }
 async function scan(target) {
   unlock(); const run = ++scanRun, name = P()[target].name; camView('scan');
-  const frame = h('div', { cls: 'scan' }), text = h('div', { cls: 'scantext' }, T('Einen Moment …'));
+  const frame = h('div', { cls: 'scan' }), mark = h('div', { cls: 'found', hidden: true }), diag = h('div', { cls: 'diag' }), t1 = performance.now(); let lastSeen = t1; const text = h('div', { cls: 'scantext' }, T('Einen Moment …'));
   const done = () => { if (run !== scanRun) return; scanRun++; $('#gl').hidden = false; S ? (S.phase === 'lobby' ? lobby() : receive({ t: 'state', s: S })) : home(); };
-  hud.replaceChildren(frame, text, h('button', { cls: 'menu', onclick: done }, T('Abbrechen')));
+  hud.replaceChildren(frame, mark, text, diag, h('button', { cls: 'menu', onclick: done }, T('Abbrechen')));
   try { await camera.start(video); } catch (e) { if (run === scanRun) problem(camText(e), () => scan(target), done); return; }
   try { if (!vision.ready) text.textContent = T('Erkennung wird geladen (einmalig etwa 24 MB) …'); await vision.load(); } catch (e) { if (run === scanRun) problem(T('Erkennung konnte nicht geladen werden. Prüfe dein Internet.') + ' (' + e.message.slice(0, 80) + ')', () => scan(target), done); return; }
   const got = []; const N = 12;
   while (run === scanRun && got.length < N && S) {
-    const t0 = performance.now(); let r; try { const f = await vision.grab(video); r = f && await vision.analyze(f, []); } catch (e) { if (run === scanRun) problem(T('Die Erkennung läuft auf diesem Handy nicht.') + ' (' + String(e.message).slice(0, 80) + ')', () => scan(target), done); return; }
-    const p = r?.persons.find((q) => q.pose && q.sig[0] && q.box[0] < 0.5 && q.box[0] + q.box[2] > 0.5);
+    const t0 = performance.now(); let r; try { const f = await vision.grab(video); r = f && await vision.analyze(f, [], false, true); } catch (e) { if (run === scanRun) problem(T('Die Erkennung läuft auf diesem Handy nicht.') + ' (' + String(e.message).slice(0, 80) + ')', () => scan(target), done); return; }
+    const now = performance.now(), any = r?.persons[0]; if (any) lastSeen = any.pose ? now : lastSeen;
+    // Findet die Körpererkennung länger nichts, reicht auch der Umriss der Person
+    const p = r?.persons.find((q) => q.pose && q.sig[0]) || (now - lastSeen > 5000 && r?.persons.find((q) => q.sig[0]));
+    mark.hidden = !any; if (any) { const vw = video.videoWidth, vh = video.videoHeight, k = Math.max(innerWidth / vw, innerHeight / vh), [x, y, w, z] = any.box; mark.style.cssText = `left:${innerWidth / 2 + (x - 0.5) * vw * k}px;top:${innerHeight / 2 + (y - 0.5) * vh * k}px;width:${w * vw * k}px;height:${z * vh * k}px`; }
+    if (now - t1 > 6000 && !got.length) diag.textContent = [vision.mode, Math.round(r?.ms || 0) + ' ms', video.videoWidth + '×' + video.videoHeight, (r?.seen ?? '-') + ' P', any ? any.score.toFixed(2) + (any.pose ? ' K' : '') : '', ...vision.log].join(' · ');
     frame.classList.toggle('on', !!p);
     if (p) { got.push(p.sig); sfx.tap(); }
-    text.textContent = !p ? T('Stell {0} ganz in den Rahmen', name) : T('{0} dreht sich einmal langsam im Kreis: {1} %', name, Math.round((got.length / N) * 100));
+    text.textContent = !p ? (now - t1 > 6000 && !any ? T('Ich sehe {0} noch nicht. Geh 2 bis 3 Meter zurück und sorgt für mehr Licht.', name) : T('Stell {0} ganz in den Rahmen', name)) : T('{0} dreht sich einmal langsam im Kreis: {1} %', name, Math.round((got.length / N) * 100));
     await new Promise((r) => setTimeout(r, Math.max(30, (p ? 480 : 160) - performance.now() + t0)));
   }
   if (run !== scanRun || !S) return;

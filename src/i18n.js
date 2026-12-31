@@ -41,6 +41,7 @@ const TR = {
   'Ohne Bewegungssensor: zieh mit dem Finger, um dich umzusehen': 'Hareket sensörü yok: etrafa bakmak için parmağınla kaydır',
   'Welle {0}': 'Dalga {0}', 'Boss': 'Boss', '{0} Punkte': '{0} puan', 'Welle {0}. Neuer Rekord!': 'Dalga {0}. Yeni rekor!', 'Welle {0}. Dein Rekord: {1}': 'Dalga {0}. Rekorun: {1}',
   'QR-Code scannen': 'QR kodu tara', 'Halte den QR-Code vom anderen Handy in den Rahmen': 'Diğer telefondaki QR kodu çerçevenin içine al', 'Das ist kein Raumcode von Lichtjagd': 'Bu bir Lichtjagd oda kodu değil',
+  'Ich sehe {0} noch nicht. Geh 2 bis 3 Meter zurück und sorgt für mehr Licht.': '{0} henüz görünmüyor. 2-3 metre geri çekil ve ortamı aydınlatın.',
   'Nochmal versuchen': 'Tekrar dene', 'Zurück': 'Geri', 'Die Erkennung läuft auf diesem Handy nicht.': 'Tanıma bu telefonda çalışmıyor.',
   'Die Kamera liefert kein Bild. Schließ die App ganz und öffne sie neu. Klappt es dann immer noch nicht, spiel im Browser weiter.': 'Kameradan görüntü gelmiyor. Uygulamayı tamamen kapatıp yeniden aç. Yine olmazsa tarayıcıda oyna.',
   'Gelb': 'Sarı', 'Blau': 'Mavi', 'Pistole': 'Tabanca', 'Sturm': 'Taarruz', 'Schrot': 'Pompalı', 'Fern': 'Keskin',
