@@ -21,6 +21,8 @@ export async function load(base) {
     minPoseDetectionConfidence: 0.4, minPosePresenceConfidence: 0.4,
   });
   detCtx = canvas(DET); poseCtx = canvas(POSE);
+  // Probelauf: scheitert er im Worker (ältere iPhones), wechselt die App in den Hauptthread
+  det.detect(detCtx.canvas); pose.detect(poseCtx.canvas).segmentationMasks?.forEach((m) => m.close());
 }
 
 // Personen im mittigen Quadrat mit Seitenlänge side*size (Bildpixel-Koordinaten zurück)
