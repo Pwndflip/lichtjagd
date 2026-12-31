@@ -3,6 +3,7 @@ import jsQR from 'jsqr';
 import { vision, camera } from './vision.js';
 import { Net, cleanCode } from './net.js';
 import { Host } from './host.js';
+import { view as cam } from './view.js';
 import { scene } from './scene.js';
 import { holes } from './holes.js';
 import { Identifier, best } from './ident.js';
@@ -33,7 +34,7 @@ const standalone = matchMedia('(display-mode: standalone),(display-mode: fullscr
 const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; if (view === 'home') home(); });
 
-function show(v, ...n) { view = v; ui.hidden = false; stopLoop(); camera.stop(video); game.hidden = true; ui.replaceChildren(h('div', { cls: 'wrap ' + v }, ...n)); }
+function show(v, ...n) { view = v; ui.hidden = false; stopLoop(); camera.stop(video); game.hidden = true; cam.set(false); document.body.append($('#toast')); ui.replaceChildren(h('div', { cls: 'wrap ' + v }, ...n)); }
 function home(given) {
   leaveNet();
   const code = typeof given === 'string' ? given : cleanCode(location.hash.slice(1));
@@ -136,7 +137,9 @@ async function share(url) { try { if (navigator.share) await navigator.share({ t
 
 // ---------- Scannen ----------
 let scanRun = 0;
-function camView(v) { stopLoop(); view = v; ui.hidden = true; game.hidden = false; $('#gl').hidden = true; if (scene.world) holes.clear(); video.style.transform = ''; }
+// Querformat herstellen
+function stage() { cam.set(true); cam.video(video, G.on ? G.zoom || 1 : 1); game.append($('#toast')); }
+function camView(v) { stopLoop(); view = v; ui.hidden = true; game.hidden = false; $('#gl').hidden = true; if (scene.world) holes.clear(); stage(); }
 // Fehler bleibt stehen, damit man ihn lesen und einen Screenshot machen kann
 function problem(text, again, back) { hud.replaceChildren(h('div', { cls: 'prob' }, h('p', {}, text), h('button', { cls: 'btn', onclick: again }, T('Nochmal versuchen')), h('button', { cls: 'btn two', onclick: back }, T('Zurück')))); }
 async function scanCode() {
@@ -164,11 +167,12 @@ async function scan(target) {
   try { if (!vision.ready) text.textContent = T('Erkennung wird geladen (einmalig etwa 24 MB) …'); await vision.load(); } catch (e) { if (run === scanRun) problem(T('Erkennung konnte nicht geladen werden. Prüfe dein Internet.') + ' (' + e.message.slice(0, 80) + ')', () => scan(target), done); return; }
   const got = []; const N = 12;
   while (run === scanRun && got.length < N && S) {
-    const t0 = performance.now(); let r; try { const f = await vision.grab(video); r = f && await vision.analyze(f, [], false, true); } catch (e) { if (run === scanRun) problem(T('Die Erkennung läuft auf diesem Handy nicht.') + ' (' + String(e.message).slice(0, 80) + ')', () => scan(target), done); return; }
-    const now = performance.now(), any = r?.persons[0]; if (any) lastSeen = any.pose ? now : lastSeen;
+    const t0 = performance.now(); let r, f; try { f = await vision.grab(video); r = f && await vision.analyze(f, [], false, true); } catch (e) { if (run === scanRun) problem(T('Die Erkennung läuft auf diesem Handy nicht.') + ' (' + String(e.message).slice(0, 80) + ')', () => scan(target), done); return; }
+    const now = performance.now(), any = r?.persons[0]; if (!any) cam.guess = !cam.guess; // ohne Lagesensor beide Richtungen probieren
+    if (any) lastSeen = any.pose ? now : lastSeen;
     // Findet die Körpererkennung länger nichts, reicht auch der Umriss der Person
     const p = r?.persons.find((q) => q.pose && q.sig[0]) || (now - lastSeen > 5000 && r?.persons.find((q) => q.sig[0]));
-    mark.hidden = !any; if (any) { const vw = video.videoWidth, vh = video.videoHeight, k = Math.max(innerWidth / vw, innerHeight / vh), [x, y, w, z] = any.box; mark.style.cssText = `left:${innerWidth / 2 + (x - 0.5) * vw * k}px;top:${innerHeight / 2 + (y - 0.5) * vh * k}px;width:${w * vw * k}px;height:${z * vh * k}px`; }
+    mark.hidden = !any; if (any) { const [vw, vh] = cam.dims(video), k = Math.max(cam.W / vw, cam.H / vh); let [x, y, w, z] = any.box; if (f.flat) [x, y, w, z] = [y, 1 - x - w, z, w]; mark.style.cssText = `left:${cam.W / 2 + (x - 0.5) * vw * k}px;top:${cam.H / 2 + (y - 0.5) * vh * k}px;width:${w * vw * k}px;height:${z * vh * k}px`; }
     if (now - t1 > 6000 && !got.length) diag.textContent = [vision.mode, Math.round(r?.ms || 0) + ' ms', video.videoWidth + '×' + video.videoHeight, (r?.seen ?? '-') + ' P', any ? any.score.toFixed(2) + (any.pose ? ' K' : '') : '', ...vision.log].join(' · ');
     frame.classList.toggle('on', !!p);
     if (p) { got.push(p.sig); sfx.tap(); }
@@ -207,7 +211,7 @@ async function enter() {
   vision.load().catch(() => toast(T('Erkennung konnte nicht geladen werden. Lade die Seite neu.'), 6000));
 }
 function begin() {
-  ui.hidden = true; game.hidden = false; $('#gl').hidden = false; if (!scene.world) { scene.init($('#gl')); holes.init($('#holes')); } scene.clear(); holes.clear();
+  ui.hidden = true; game.hidden = false; stage(); $('#gl').hidden = false; if (!scene.world) { scene.init($('#gl')); holes.init($('#holes')); } scene.clear(); holes.clear();
   buildHud(); arm(); G.on = true; G.zoom = 1; ident = new Identifier(); jobs = []; setGun(primary, true); scene.accent('#ff5a1f'); resize();
   const el = document.documentElement; if (!standalone && !ios && el.requestFullscreen && !document.fullscreenElement) el.requestFullscreen().then(() => screen.orientation?.lock?.('landscape')).catch(() => {}); else screen.orientation?.lock?.('landscape')?.catch?.(() => {});
   navigator.wakeLock?.request('screen').then((l) => { lock = l; }).catch(() => {});
@@ -232,7 +236,7 @@ function fire() {
   const wait = vision.ready && performance.now() - (G.near || 0) < 700; shoot({ w: G.w, pts, holes: holes.shoot(video, scene.q, scene.sensor, pts, size, wait) });
 }
 // Bildanteil -> Anteil der Bildschirmhöhe
-const onScreen = (x, y) => { const vw = video.videoWidth || 1280, vh = video.videoHeight || 720, k = (Math.max(innerWidth / vw, innerHeight / vh) * G.zoom * Math.min(vw, vh)) / innerHeight; return [x * k, y * k]; };
+const onScreen = (x, y) => { let [vw, vh] = cam.dims(video); vw ||= 1280; vh ||= 720; const k = (Math.max(cam.W / vw, cam.H / vh) * G.zoom * Math.min(vw, vh)) / cam.H; return [x * k, y * k]; };
 function throwGear(k) {
   if (!playing() || !G[k]) return; G[k] = 0; E[k === 'nade' ? 'nade' : 'flashb'].disabled = true; sfx[k === 'nade' ? 'boom' : 'flash'](); buzz(70); scene.kick(1.5);
   if (G.solo) { if (k === 'nade') for (const d of [...scene.drones]) hurtDrone(d, 200); else for (const d of scene.drones) d.charge = -6; return; }
@@ -284,6 +288,7 @@ async function watch(run) {
     if (!G.solo && vision.ready && !jobs.length && !vision.busy && S?.phase === 'play' && mine()?.alive && video.videoWidth) {
       try {
         const f = await vision.grab(video), r = f && !jobs.length && await vision.analyze(f, []);
+        if (r && !r.persons.length) cam.guess = !cam.guess;
         if (r && run === watchRun && S) { if (r.persons.length) G.near = performance.now(); const p = r.persons[0], on = p?.zones[0], t = p && ident.who(p, others()); E.cross.classList.toggle('on', !!(on && t.id && foe(t.id))); if (!sayT) E.name.textContent = on ? (t.id ? P()[t.id]?.name || '' : t.why === 'similar' ? T('Nicht eindeutig') : '') : ''; }
       } catch (e) { console.warn(e); }
     }
@@ -310,9 +315,9 @@ function tick(t) {
   loop = requestAnimationFrame(tick); const dt = Math.min(0.05, (t - lastT) / 1000); lastT = t; const now = performance.now();
   if (G.reload && now >= G.reload) { const w = W(), a = A(); G.reload = 0; a.n = w.mag; if (!w.inf) a.mags--; sfx.ready(); ammo(); }
   if (G.trigger && W().auto) fire();
-  const z = G.ads ? W().zoom : 1; G.zoom += (z - G.zoom) * (1 - Math.exp(-dt * 16)); video.style.transform = `scale(${G.zoom.toFixed(3)})`;
+  const z = G.ads ? W().zoom : 1; G.zoom += (z - G.zoom) * (1 - Math.exp(-dt * 16)); cam.video(video, G.zoom);
   const sc = G.ads && G.w === 'sniper'; E.scope.style.display = sc ? 'block' : 'none'; E.aim.classList.toggle('on', G.ads);
-  const vw = video.videoWidth || 1280, vh = video.videoHeight || 720, w = innerWidth, hh = innerHeight;
+  let [vw, vh] = cam.dims(video); vw ||= 1280; vh ||= 720; const w = cam.W, hh = cam.H;
   scene.fov(0.8 * Math.max(vw, vh), Math.max(w / vw, hh / vh) * G.zoom);
   const alive = G.solo || mine()?.alive !== false;
   if (G.solo) soloTick(dt, now);
@@ -364,11 +369,11 @@ function droneAct(k, d) {
 }
 
 // ---------- Drumherum ----------
-function resize() { if (scene.world) { scene.size(innerWidth, innerHeight); holes.size(innerWidth, innerHeight); } }
+function resize() { if (!game.hidden) stage(); if (scene.world) { scene.size(cam.W, cam.H); holes.size(cam.W, cam.H); } }
 addEventListener('resize', resize); addEventListener('orientationchange', () => setTimeout(resize, 250));
 addEventListener('deviceorientation', (e) => scene.orient(e));
 game.addEventListener('contextmenu', (e) => e.preventDefault()); document.addEventListener('gesturestart', (e) => e.preventDefault());
-game.addEventListener('pointermove', (e) => { if (e.buttons && G.solo && !e.target.closest('button')) scene.drag(e.movementX, e.movementY); });
+game.addEventListener('pointermove', (e) => { if (e.buttons && G.solo && !e.target.closest('button')) cam.rot ? scene.drag(e.movementY, -e.movementX) : scene.drag(e.movementX, e.movementY); });
 addEventListener('keydown', (e) => { if (!G.on || e.repeat) return; ({ ' ': () => { G.trigger = true; fire(); }, r: reload, q: () => setGun(G.w === 'pistol' ? primary : 'pistol'), e: () => { G.ads = !G.ads; }, g: () => throwGear('nade'), f: () => throwGear('flash') })[e.key]?.(); }); addEventListener('keyup', (e) => { if (e.key === ' ') G.trigger = false; });
 document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (G.on || view === 'scan' || view === 'qr') { camera.start(video).catch(camFail); navigator.wakeLock?.request('screen').then((l) => { lock = l; }).catch(() => {}); } });
 addEventListener('pagehide', () => { if (!host && S && net) net.send('bye'); });

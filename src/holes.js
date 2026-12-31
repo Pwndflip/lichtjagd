@@ -1,5 +1,6 @@
 // Einschusslöcher: gezeichnete Krater, die der Tracker an Wand und Möbeln festhält.
 import * as THREE from 'three';
+import { view } from './view.js';
 import { Tracker } from './tracker.js';
 const tr = new Tracker(), LONG = 320, F = 0.8 * LONG;
 let cv, g2, small, sg, lastTime = -1, qPrev = new THREE.Quaternion(), art = [], bits = [];
@@ -23,9 +24,9 @@ export const holes = {
   _dir(p, q) { return new THREE.Vector3((p.x - tr.w / 2) / F, -(p.y - tr.h / 2) / F, -1).normalize().applyQuaternion(q); },
   _proj(dir, q) { v.copy(dir).applyQuaternion(qi.copy(q).invert()); return v.z > -0.05 ? null : [tr.w / 2 + (F * v.x) / -v.z, tr.h / 2 - (F * v.y) / -v.z]; },
   grab(video, q, sensor) {
-    const vw = video.videoWidth, vh = video.videoHeight; if (!vw) return false; const k = LONG / Math.max(vw, vh), w = Math.round(vw * k), h = Math.round(vh * k);
+    const [vw, vh] = view.dims(video); if (!vw) return false; const k = LONG / Math.max(vw, vh), w = Math.round(vw * k), h = Math.round(vh * k);
     if (small.width !== w || small.height !== h) { small.width = w; small.height = h; tr.reset(); }
-    sg.drawImage(video, 0, 0, w, h); const d = sg.getImageData(0, 0, w, h).data, g = new Uint8Array(w * h); for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = (d[j] * 77 + d[j + 1] * 150 + d[j + 2] * 29) >> 8;
+    view.draw(sg, video, w, h); const d = sg.getImageData(0, 0, w, h).data, g = new Uint8Array(w * h); for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = (d[j] * 77 + d[j + 1] * 150 + d[j + 2] * 29) >> 8;
     let hint = null; if (sensor && tr.prev) { const o = this._proj(new THREE.Vector3(0, 0, -1).applyQuaternion(qPrev), q); if (o) hint = [o[0] - w / 2, o[1] - h / 2]; }
     tr.step(g, w, h, hint); qPrev.copy(q); lastTime = video.currentTime; const now = performance.now();
     for (const p of tr.pts) {

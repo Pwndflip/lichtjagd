@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { view } from './view.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -101,7 +102,7 @@ export const scene = {
   fov(focal, scale) { const f = (2 * Math.atan(H / 2 / (focal * scale)) * 180) / Math.PI; if (Math.abs(cam.fov - f) > 0.05 || cam.aspect !== W / H) { cam.fov = f; cam.aspect = W / H; cam.updateProjectionMatrix(); } },
   // Handylage -> Blickrichtung
   orient(e) {
-    if (e.alpha == null) return; this.sensor = true; const r = Math.PI / 180, o = ((screen.orientation?.angle ?? window.orientation) || 0) * r;
+    if (e.alpha == null) return; this.sensor = true; const r = Math.PI / 180, o = (view.rot ? 90 : (screen.orientation?.angle ?? window.orientation) || 0) * r;
     this.q.setFromEuler(new THREE.Euler(e.beta * r, e.alpha * r, -e.gamma * r, 'YXZ')).multiply(new THREE.Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2)).multiply(new THREE.Quaternion().setFromAxisAngle(V(0, 0, 1), -o));
   },
   look: { x: 0, y: 0 },

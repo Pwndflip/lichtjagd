@@ -1,4 +1,5 @@
 // Verbindung zwischen Spiel und Bilderkennung. Bevorzugt ein Worker, sonst im Hauptthread.
+import { view } from './view.js';
 export const vision = {
   ready: false, busy: false, ms: 120, _p: null, _w: null, _core: null, _n: 0, _cb: new Map(),
   load() { return this._p ||= this._load().catch((e) => { this._p = null; throw e; }); },
@@ -22,16 +23,17 @@ export const vision = {
   _call(op, arg, tr = []) { return new Promise((a, b) => { this._cb.set(++this._n, [a, b]); this._w.postMessage({ id: this._n, op, arg }, tr); }); },
   // Ganzes Kamerabild festhalten (genau im Moment des Schusses)
   async grab(video) {
-    const vw = video.videoWidth, vh = video.videoHeight; if (!vw) return null;
+    const flat = view.flat, [vw, vh] = flat ? [video.videoWidth, video.videoHeight] : view.dims(video); if (!vw) return null;
     const k = Math.min(1, 1280 / Math.max(vw, vh)), w = Math.round(vw * k), h = Math.round(vh * k), focal = 0.8 * Math.max(w, h);
     // Umweg über ein Canvas, weil Safari Kamerabilder nicht immer direkt umwandelt
     const c = this._w ? (this._c ||= document.createElement('canvas')) : document.createElement('canvas'); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
-    c.getContext('2d').drawImage(video, 0, 0, w, h);
-    return { img: this._w ? await createImageBitmap(c) : c, w, h, focal, size: Math.min(w, h) };
+    view.draw(c.getContext('2d'), video, w, h, flat);
+    return { img: this._w ? await createImageBitmap(c) : c, w, h, focal, size: Math.min(w, h), flat };
   },
   async analyze(frame, points, all, full) {
     this.busy = true;
     try {
+      if (frame.flat) points = points.map(([x, y]) => [-y, x]);
       const arg = { ...frame, points, all, full };
       const r = this._w ? await this._call('analyze', arg, [frame.img]) : this._core.analyze(arg);
       this.ms = this.ms * 0.8 + r.ms * 0.2; return r;
