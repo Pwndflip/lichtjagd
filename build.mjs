@@ -3,7 +3,7 @@ import { cpSync, mkdirSync, rmSync, writeFileSync, readFileSync, readdirSync, st
 import { createHash } from 'crypto';
 rmSync('dist', { recursive: true, force: true }); mkdirSync('dist/fonts', { recursive: true });
 cpSync('static', 'dist', { recursive: true });
-for (const [p, f] of [['sofia-sans-extra-condensed', 'latin-800-normal'], ['sofia-sans-extra-condensed', 'latin-800-italic'], ['sofia-sans', 'latin-400-normal'], ['sofia-sans', 'latin-600-normal']])
+for (const [p, f] of [['sofia-sans-extra-condensed', 'latin-800-normal'], ['sofia-sans-extra-condensed', 'latin-ext-800-normal'], ['sofia-sans', 'latin-ext-400-normal'], ['sofia-sans', 'latin-ext-600-normal'], ['sofia-sans', 'latin-400-normal'], ['sofia-sans', 'latin-600-normal']])
   cpSync(`node_modules/@fontsource/${p}/files/${p}-${f}.woff2`, `dist/fonts/${p}-${f}.woff2`);
 const o = { bundle: true, minify: true, target: ['es2020', 'safari15'], format: 'iife', define: { global: 'globalThis', 'import.meta.url': 'undefined' } };
 await build({ ...o, entryPoints: { app: 'src/main.js', worker: 'src/worker.js' }, outdir: 'dist' });
