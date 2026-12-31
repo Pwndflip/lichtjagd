@@ -61,7 +61,7 @@ export class Net {
     if (m.t === 'rtc') return this._signal(m);
     this.on(m);
   }
-  send(t, d = {}, qos = 1) {
+  send(t, d = {}, qos = 1, only = false) { // only: nur direkt, nie über den Vermittler
     const m = { ...d, t, from: this.me, x: this.sid, k: this.me + (++this.n) + Date.now().toString(36) }, now = Date.now();
     let all = true; const raw = JSON.stringify(m);
     for (const [id, p] of Object.entries(this.peers)) {
@@ -70,6 +70,7 @@ export class Net {
       if (p.dc?.readyState === 'open' && t !== 'rtc') try { p.dc.send(raw); continue; } catch {} all = false;
     }
     // Laufende Meldungen brauchen den Umweg nicht, wenn alle direkt verbunden sind. Alle 3 s trotzdem einmal, damit Neue uns sehen.
+    if (only) return;
     if (!qos && all && Object.keys(this.peers).length && now - (this.slow || 0) < 3000) return; if (!qos) this.slow = now;
     this.tx = this.tx.then(async () => {
       if (!this.c.connected && !qos) return;

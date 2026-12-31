@@ -17,7 +17,7 @@ const ok = (n, v, x = '') => console.log(v ? 'OK  ' : 'FEHLER', n, x);
 await p.waitForSelector('.code', { timeout: 15000 }).then(() => ok('QR gelesen und beigetreten', true, code), () => ok('QR', false)); await p.evaluate(() => window.cam('body'));
 await p.click('li:has-text("Host") >> button'); const t = Date.now(); await p.waitForTimeout(500);
 await p.waitForSelector('.scan.on, .prob', { timeout: 25000 }).catch(() => {}); await p.screenshot({ path: '/tmp/shots/wk-scan' + (PORT ? 'h' : '') + '.png' });
-await p.waitForSelector('.code', { timeout: 20000 }).then(() => ok('Mitspieler gescannt', true, (Date.now() - t) + ' ms'), async () => ok('Scan', false, await p.textContent('#hud')));
+await p.click('.skip', { timeout: 25000 }).catch(() => {}); await p.waitForSelector('.code', { timeout: 20000 }).then(() => ok('Mitspieler gescannt', true, (Date.now() - t) + ' ms'), async () => ok('Scan', false, await p.textContent('#hud')));
 ok('nie zwei Kameraanfragen gleichzeitig', (await p.evaluate(() => window.calls)) === 2); ok('im Worker', await p.evaluate(() => !!LJ.vision._w), 'ms ' + await p.evaluate(() => LJ.vision.ms | 0));
 await h.click('text=Runde starten'); await p.waitForFunction(() => LJ.S?.phase === 'play', null, { timeout: 15000 }); await p.waitForTimeout(1500); await p.dispatchEvent('.fire', 'pointerdown', { pointerId: 1 }); await p.waitForTimeout(1200); await p.screenshot({ path: '/tmp/shots/wk-play' + (PORT ? 'h' : '') + '.png' }); await p.dispatchEvent('.fire', 'pointerup', { pointerId: 1 });
 await p.waitForTimeout(500); const hp = await h.evaluate(() => Object.values(LJ.S.players).find((x) => x.name === 'Host').hp); ok('Treffer zählt', hp < 500, hp);

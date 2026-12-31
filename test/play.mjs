@@ -14,7 +14,7 @@ await A.click('text=Raum öffnen'); await A.waitForSelector('.code'); const code
 for (const p of [B, C]) { await p.fill('.join input', code); await p.click(p.tr ? 'text=Katıl' : 'text=Mitspielen'); await p.waitForSelector('.code'); }
 await A.waitForFunction(() => Object.keys(LJ.S.players).length === 3); ok('3 Spieler im Raum', true, code);
 // Anna sieht Ben (heller Mantel), Ben sieht Cem (dunkler Mantel)
-const scan = async (p, n) => { await p.click(`li:has-text("${n}") ${p.tr ? '>> button' : '>> text=Scannen'}`); await p.waitForTimeout(2500); await pic(p, '2-scan-' + n); await p.waitForSelector('.code', { timeout: 60000 }); };
+const scan = async (p, n) => { await p.click(`li:has-text("${n}") ${p.tr ? '>> button' : '>> text=Scannen'}`); await p.waitForTimeout(2500); await pic(p, '2-scan-' + n); await p.waitForSelector('.skip', { timeout: 40000 }); await p.waitForTimeout(400); await pic(p, '2-fern-' + n); await p.click('.skip'); await p.waitForSelector('.code', { timeout: 60000 }); };
 await Promise.all([scan(A, 'Ben'), scan(B, 'Cem')]);
 await A.waitForFunction(() => Object.keys(LJ.sigs).length === 2); 
 // Anna selbst: gleiche Daten wie eine dritte Kleidung (künstlich, blau)
@@ -26,7 +26,7 @@ await A.waitForTimeout(2500); await pic(A, '4-count'); await pic(B, '4-count-hoc
 for (const p of [A, B]) await p.evaluate(() => { window.log = []; document.addEventListener('pointerdown', () => log.push(['schuss', Date.now()]), true); new MutationObserver(() => { if (document.querySelector('.hurt')?.style.opacity === '1') log.push(['getroffen', Date.now()]); }).observe(document.querySelector('.hurt'), { attributes: true }); }); await A.waitForFunction(() => LJ.S.phase === 'play', null, { timeout: 15000 }); await A.waitForTimeout(1500);
 const hp = () => A.evaluate(() => Object.fromEntries(Object.values(LJ.S.players).map((p) => [p.name, p.hp + (p.alive ? '' : ' raus') + ' k' + p.kills])));
 const tap = async (p, s, ms = 60) => { await p.dispatchEvent(s, 'pointerdown', { pointerId: 1 }); await p.waitForTimeout(ms); await p.dispatchEvent(s, 'pointerup', { pointerId: 1 }); };
-ok('Fadenkreuz erkennt Ben', (await A.textContent('.name')) === 'Ben', await A.textContent('.name'));
+ok('Fadenkreuz rot auf Ben', await A.evaluate(() => document.querySelector('.cross').classList.contains('on')) && !(await C.evaluate(() => document.querySelector('.cross').classList.contains('on')))); ok('Fadenkreuz erkennt Ben', (await A.textContent('.name')) === 'Ben', await A.textContent('.name'));
 await tap(A, '.swap'); await A.waitForTimeout(500); await tap(A, '.fire'); await A.waitForTimeout(350); await pic(A, '5-treffer'); await A.waitForTimeout(1200);
 { const a = await A.evaluate(() => log.filter((x) => x[0] === 'schuss').at(-1)[1]), b = await B.evaluate(() => log.find((x) => x[0] === 'getroffen')?.[1]); console.log('Schuss bis Treffer beim Gegner', b - a, 'ms, davon Bildprüfung', await A.evaluate(() => LJ.G.lag | 0), 'ms'); }
 let h = await hp(); ok('Anna trifft nur Ben', !h.Ben.startsWith('500') && h.Cem.startsWith('500'), JSON.stringify(h));

@@ -72,7 +72,8 @@ h1,h2,.big{font-family:SX,Impact,sans-serif;font-weight:800;line-height:.86;lett
 .cross{left:50%;top:50%;width:58px;height:58px;margin:-29px;pointer-events:none}
 .cross svg{width:100%;height:100%;overflow:visible;display:block}
 .cross path{stroke:#fff;stroke-width:3;stroke-linecap:round;fill:none;filter:drop-shadow(0 0 1.5px #000)}
-.cross.on path.c{stroke:var(--o)}
+.cross.on path.c{stroke:#ff2020;stroke-width:4.5}.cross.on circle{fill:#ff2020}
+.skip{right:calc(20px + var(--r));bottom:calc(110px + var(--b));width:auto!important;min-height:46px!important;padding:8px 26px!important;background:var(--o)!important;font-size:24px!important;border-radius:10px!important}
 .mk{opacity:0}.mk.go{animation:mk .28s ease-out}@keyframes mk{0%{opacity:1;transform:scale(1.35)}100%{opacity:0;transform:scale(1)}}.mk{transform-origin:29px 29px}
 .scope{inset:0;pointer-events:none;background:radial-gradient(circle at center,#0000 calc(var(--h)*.43),#000 calc(calc(var(--h)*.43) + 2px));display:none}
 .scope:before,.scope:after{content:"";position:absolute;background:#000c}.scope:before{left:0;right:0;top:50%;height:1px}.scope:after{top:0;bottom:0;left:50%;width:1px}

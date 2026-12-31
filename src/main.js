@@ -2,6 +2,7 @@ import qrcode from 'qrcode-generator';
 import jsQR from 'jsqr';
 import { vision, camera } from './vision.js';
 import { zoneAt } from './zone.js';
+import { moving } from './motion.js';
 import { Net, cleanCode } from './net.js';
 import { Host } from './host.js';
 import { view as cam } from './view.js';
@@ -101,6 +102,7 @@ function receive(m) {
     else if (S.phase === 'end' && view !== 'end') result();
     if (view === 'play') hudState(old);
   } else if (m.t === 'sig' && m.id && Array.isArray(m.samples)) { if (m.old && sigs[m.id]) return; sigs[m.id] = m.samples; if (!m.old || !scans[m.id]) keepScan(m.id, m.samples, m.at); if (view === 'lobby') lobby(); }
+  else if (m.t === 'mv') pace[m.from] = [m.v, performance.now()];
   else if (m.t === 'see' && m.id === me.id) spot[m.from] = performance.now();
   else if (m.t === 'hit' && !host) feel(m);
   else if (m.t === 'ev') event(m.e);
@@ -181,7 +183,7 @@ async function scan(target) {
   hud.replaceChildren(frame, mark, text, diag, h('button', { cls: 'menu', onclick: done }, T('Abbrechen')));
   try { await camera.start(video); } catch (e) { if (run === scanRun) problem(camText(e), () => scan(target), done); return; }
   try { if (!vision.ready) text.textContent = T('Erkennung wird geladen (einmalig etwa 24 MB) …'); await vision.load(); } catch (e) { if (run === scanRun) problem(T('Erkennung konnte nicht geladen werden. Prüfe dein Internet.') + ' (' + e.message.slice(0, 80) + ')', () => scan(target), done); return; }
-  const got = []; const N = 12;
+  const got = [], sizes = []; let size1 = 1; const N = 12;
   while (run === scanRun && got.length < N && S) {
     const t0 = performance.now(); let r, f; try { f = await vision.grab(video); r = f && await vision.analyze(f, [], false, true); } catch (e) { if (run === scanRun) problem(T('Die Erkennung läuft auf diesem Handy nicht.') + ' (' + String(e.message).slice(0, 80) + ')', () => scan(target), done); return; }
     const now = performance.now(), any = r?.persons[0]; if (!r?.persons.some((q) => q.up)) cam.guess = !cam.guess; // ohne Lagesensor beide Richtungen probieren
@@ -191,12 +193,22 @@ async function scan(target) {
     mark.hidden = !any; if (any) { const [vw, vh] = cam.dims(video), k = Math.max(cam.W / vw, cam.H / vh); let [x, y, w, z] = any.box; if (f.flat) [x, y, w, z] = [y, 1 - x - w, z, w]; mark.style.cssText = `left:${cam.W / 2 + (x - 0.5) * vw * k}px;top:${cam.H / 2 + (y - 0.5) * vh * k}px;width:${w * vw * k}px;height:${z * vh * k}px`; }
     if (now - t1 > 6000 && !got.length) diag.textContent = [vision.mode, Math.round(r?.ms || 0) + ' ms', video.videoWidth + '×' + video.videoHeight, (r?.seen ?? '-') + ' P', any ? any.score.toFixed(2) + (any.pose ? ' K' : '') : '', ...vision.log].join(' · ');
     frame.classList.toggle('on', !!p);
-    if (p) { got.push(p.sig); sfx.tap(); }
-    text.textContent = !p ? (now - t1 > 6000 && !any ? T('Ich sehe {0} noch nicht. Geh 2 bis 3 Meter zurück und sorgt für mehr Licht.', name) : T('Stell {0} ganz in den Rahmen', name)) : T('{0} dreht sich einmal langsam im Kreis: {1} %', name, Math.round((got.length / N) * 100));
+    if (p) { got.push(p.sig); sizes.push(p.box[f.flat ? 2 : 3]); size1 = [...sizes].sort((a, b) => a - b)[sizes.length >> 1]; sfx.tap(); }
+    text.textContent = !p ? (now - t1 > 6000 && !any ? T('Ich sehe {0} noch nicht. Geh 2 bis 3 Meter zurück und sorgt für mehr Licht.', name) : T('Stell {0} ganz in den Rahmen', name)) : T('{0} hält das Handy wie beim Zielen und dreht sich langsam im Kreis: {1} %', name, Math.round((got.length / N) * 100));
     await new Promise((r) => setTimeout(r, Math.max(30, (p ? 480 : 160) - performance.now() + t0)));
   }
   if (run !== scanRun || !S) return;
-  const keep = [got.shift()]; while (keep.length < 8 && got.length) { got.sort((a, b) => best(a, keep) - best(b, keep)); keep.push(got.shift()); }
+  // Zweiter Teil: aus der Entfernung, so wie später im Spiel. Nur Bilder, die zum ersten Teil passen.
+  const far = [], skip = h('button', { cls: 'btn skip', onclick: () => { left2 = 0; } }, T('Fertig')); let left2 = 25000, t2 = performance.now(); hud.append(skip); sfx.ready(); buzz(40); diag.textContent = '';
+  while (run === scanRun && S && far.length < 5 && performance.now() - t2 < left2) {
+    const t0 = performance.now(); let r, f; try { f = await vision.grab(video); r = f && await vision.analyze(f, [], false, true); } catch { break; }
+    const p = r?.persons.find((q) => q.sure && q.up && q.sig[0] && q.box[f.flat ? 2 : 3] < size1 * 0.68 && best(q.sig, got) > 0.72); mark.hidden = true; frame.classList.toggle('on', !!p);
+    if (p) { far.push(p.sig); sfx.tap(); t2 = Math.max(t2, performance.now() - 15000); }
+    text.textContent = p || far.length ? T('Gut so, {0} dreht sich weiter: {1} %', name, far.length * 20) : T('Jetzt aus der Entfernung: Geh 4 bis 5 Schritte zurück. {0} hält das Handy wie beim Zielen.', name);
+    await new Promise((r) => setTimeout(r, Math.max(30, (p ? 450 : 160) - performance.now() + t0)));
+  }
+  if (run !== scanRun || !S) return;
+  const keep = [got.shift()]; while (keep.length < 8 && got.length) { got.sort((a, b) => best(a, keep) - best(b, keep)); keep.push(got.shift()); } keep.push(...far); delete learned[target];
   sigs[target] = keep; keepScan(target, keep); net.send('sig', { id: target, samples: keep, at: Date.now() }); if (host) host.handle({ t: 'sig', from: me.id, id: target, samples: keep }); else if (P()[target]) P()[target].scan = true;
   sfx.ready(); buzz(60); done();
 }
@@ -265,7 +277,8 @@ function throwGear(k) {
 }
 // Eine Schleife prüft laufend Kamerabilder. Ein Schuss kommt sofort dran und wird an dem Bild geprüft,
 // das am nächsten an seinem Augenblick liegt. Die Handydrehung dazwischen wird herausgerechnet.
-let cur = null, wake = null, last = null; const spot = {}, told = {};
+let cur = null, wake = null, last = null; const learned = {}, spot = {}, told = {}, pace = {};
+let paceV = null; setInterval(() => { if (!net || view !== 'play' || S?.phase !== 'play') return; const v = moving(); if (v == null || (v === paceV && Math.random() < 0.7)) return; paceV = v; net.send('mv', { v }, 0, true); }, 300);
 const shotJob = (s) => ({ t: s.t, q: s.q, frame: vision.grab(video), shots: [s], gear: s.gear });
 function shoot(s) {
   if (!vision.ready) return toast(T('Erkennung lädt noch …'), 1200);
@@ -294,10 +307,10 @@ function track(j, f) {
   if (!last || j.t - last.t > 260 || last.w !== f.w || last.h !== f.h || f.flat || !last.persons.length) return null; const [dx, dy] = drift(last.q, j.q, f.focal);
   return last.persons.map((p) => [p.box[0] * f.w + dx, p.box[1] * f.h + dy, p.box[2] * f.w, p.box[3] * f.h, p.score]);
 }
-const others = () => Object.entries(P()).filter(([i]) => i !== me.id).map(([i]) => ({ id: i, samples: sigs[i] }));
+const others = () => Object.entries(P()).filter(([i]) => i !== me.id).map(([i]) => ({ id: i, samples: sigs[i], extra: learned[i], pace: pace[i] && performance.now() - pace[i][1] < 1500 ? pace[i][0] : null }));
 function judge(j, r, f) {
   if (!r.persons.some((q) => q.up) && r.seen) cam.guess = !cam.guess;
-  if (!G.on || !S || S.phase !== 'play') return; const all = r.persons.map((p) => [p, ident.who(p, others(), j.t)]), real = all.filter(([, t]) => t.why !== 'object'), now = performance.now();
+  if (!G.on || !S || S.phase !== 'play') return; const [mx, my] = last ? drift(last.q, j.q, f.focal) : [0, 0], all = r.persons.map((p) => [p, ident.who(p, others(), j.t, f.flat ? [0, 0] : [mx / f.w, my / f.h])]), real = all.filter(([, t]) => t.why !== 'object'), now = performance.now();
   last = { t: j.t, q: j.q, w: f.w, h: f.h, persons: real.map(([p]) => p).filter((p) => p.sure) }; G.near = real.length ? now : 0;
   for (const [, t] of real) if (t.id) { spot[t.id] = now; if (now - (told[t.id] || 0) > 2000) { told[t.id] = now; net?.send('see', { id: t.id }, 0); } }
   if (j.gear) {
@@ -308,7 +321,7 @@ function judge(j, r, f) {
     const z = hit(0, 0); if (z || (s.pts?.length ?? 1) > 1) return z; // knapp daneben zählt als Streifschuss: gleicht Zittern und Bildverzug aus
     const e = (f.size * 0.011) / Math.max(1, G.zoom * 0.7); for (const [a, b] of [[e, 0], [-e, 0], [0, e], [0, -e]]) if (hit(a, b)) return 'limb'; return null; };
   // Fadenkreuz und Name
-  const now0 = { q: scene.sensor ? scene.q : j.q }, aim = real.find(([p]) => at(p, now0, 0, 0)), id = aim?.[1].id; E.cross.classList.toggle('on', !!(id && foe(id)));
+  const now0 = { q: scene.sensor ? scene.q : j.q }, aim = real.find(([p]) => at(p, now0, 0, 0)), id = aim?.[1].id; E.cross.classList.toggle('on', !!(id && foe(id) && aim[1].steady && aim[0].sure));
   if (!sayT) E.name.textContent = aim ? (id ? P()[id]?.name || '' : aim[1].why === 'similar' ? T('Nicht eindeutig') : '') : '';
   for (const s of j.shots) {
     const by = new Map(); s.pts.forEach(([x, y], k) => {
@@ -327,8 +340,12 @@ function judge(j, r, f) {
   }
 }
 const foe = (i) => { const p = P()[i]; return p?.alive && !p.prot && (S.mode !== 'team' || p.team !== mine().team); };
-// Eindeutige Treffer verbessern den Scan für diese Kamera und dieses Licht
-function learn(t, p) { const s = sigs[t.id]; if (s && p.pose && p.sig[0] && p.sig[1] && t.margin > 0.14 && t.s > 0.8 && t.s < 0.95 && s.length < 14) s.push(p.sig); }
+// Mitlernen: Nach einem sicheren Treffer merkt sich das Spiel, wie der Gegner im Licht dieser Runde aussieht.
+// Geprüft wird immer gegen den echten Scan, nie gegen Gelerntes. So kann sich kein Fehler aufschaukeln, und nach der Runde ist alles vergessen.
+function learn(t, p) {
+  if (!sigs[t.id]?.length || !t.steady || !p.sure || p.score < 0.7 || !p.sig[0] || !p.sig[1] || !(t.base > 0.8) || !(t.lead > 0.12)) return;
+  const l = learned[t.id] ||= []; if (best(p.sig, sigs[t.id].concat(l)) > 0.95) return; l.push(p.sig); if (l.length > 5) l.shift();
+}
 const mark = () => { E.mk.classList.remove('go'); void E.mk.getBoundingClientRect(); E.mk.classList.add('go'); };
 let sum = 0, sumT = 0, sumEl;
 function pop(n, head) { // Schaden kurz hintereinander zählt zusammen, wie im Original
@@ -386,7 +403,7 @@ function tick(t) {
   scene.frame(dt, { ads: G.ads, solo: G.solo, onShot: droneAct, hide: sc || !alive });
 }
 function result() {
-  stopLoop(); jobs = []; sfx.kill(); if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  stopLoop(); jobs = []; sfx.kill(); for (const k in learned) delete learned[k]; if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   const r = Object.entries(P()).sort((a, b) => b[1].kills - a[1].kills || a[1].deaths - b[1].deaths); let title;
   if (S.mode === 'team') { const k = [0, 1].map((i) => r.filter(([, p]) => p.team === i).reduce((a, [, p]) => a + p.kills, 0)); title = k[0] === k[1] ? T('Unentschieden') : k[mine().team] > k[1 - mine().team] ? T('Gewonnen') : T('Verloren'); }
   else title = r[0][0] === me.id && r[0][1].kills > (r[1]?.[1].kills ?? -1) ? T('Gewonnen') : r[1] && r[0][1].kills === r[1][1].kills ? T('Unentschieden') : T('{0} gewinnt', r[0][1].name);
@@ -433,5 +450,5 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') { // neue Ve
   const had = navigator.serviceWorker.controller; navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && view === 'home') location.reload(); });
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
-if (['localhost', '127.0.0.1'].includes(location.hostname)) window.LJ = { shots: () => jobs.length, spot, missing, holes, G, scene, vision, get S() { return S; }, get sigs() { return sigs; }, get host() { return host; }, get view() { return view; }, get net() { return net; } };
+if (['localhost', '127.0.0.1'].includes(location.hostname)) window.LJ = { learned, pace, shots: () => jobs.length, spot, missing, holes, G, scene, vision, get S() { return S; }, get sigs() { return sigs; }, get host() { return host; }, get view() { return view; }, get net() { return net; } };
 home();
