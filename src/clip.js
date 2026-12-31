@@ -18,22 +18,29 @@ export const recorder = {
       buf.push({ t: now, b }); while (buf.length && now - buf[0].t > LEN + 600) buf.shift();
     }, 'image/jpeg', 0.5);
   },
+  // Sehenswerten Abschuss aufheben, bis die Runde vorbei ist
+  keep(id, at = performance.now()) { const o = { id, at, f: buf.filter((x) => x.t > at - 6000) }, e = epoch; setTimeout(() => { if (e === epoch) o.f.push(...buf.filter((x) => x.t > at && x.t < at + 700 && !o.f.includes(x))); }, 750); return o; },
+  // dc: Leitung oder eine Funktion, die die Teile selbst entgegennimmt
+  async give(dc, o) { for (const f of o.f) if (!(await part(dc, o.id, f, o.at))) return false; return true; },
   // Clip bis kurz nach dem Treffer verschicken, ältestes Bild zuerst, ohne Treffermeldungen auszubremsen
   async send(dc, id, at = performance.now()) {
     if (dc?.readyState !== 'open') return false; let last = at - LEN;
     while (dc.readyState === 'open') {
       const f = buf.find((x) => x.t > last); if (!f) { if (performance.now() > at + 700) break; await new Promise((r) => setTimeout(r, 60)); continue; } if (f.t > at + 500) break; last = f.t;
-      const d = new Uint8Array(await f.b.arrayBuffer()), n = Math.ceil(d.length / PART);
-      for (let i = 0; i < n; i++) {
-        while (dc.bufferedAmount > 120000 && dc.readyState === 'open') await new Promise((r) => setTimeout(r, 8)); if (dc.readyState !== 'open') return false;
-        const p = d.subarray(i * PART, (i + 1) * PART), o = new Uint8Array(HEAD + p.length), v = new DataView(o.buffer); v.setUint32(0, id); v.setInt32(4, Math.round(f.t - at)); v.setUint16(8, i); v.setUint16(10, n); o.set(p, HEAD); dc.send(o);
-      }
+      if (!(await part(dc, id, f, at))) return false;
     }
     return true;
   },
 };
+async function part(dc, id, f, at) {
+  const d = new Uint8Array(await f.b.arrayBuffer()), n = Math.ceil(d.length / PART);
+  for (let i = 0; i < n; i++) {
+    while (dc?.bufferedAmount > 120000 && dc.readyState === 'open') await new Promise((r) => setTimeout(r, 8)); if (dc?.readyState !== 'open') return false;
+    const p = d.subarray(i * PART, (i + 1) * PART), o = new Uint8Array(HEAD + p.length), v = new DataView(o.buffer); v.setUint32(0, id); v.setInt32(4, Math.round(f.t - at)); v.setUint16(8, i); v.setUint16(10, n); o.set(p, HEAD); dc.send(o);
+  } return true;
+}
 export class Player {
-  constructor(id, from, canvas) { this.id = id; this.from = from; this.cv = canvas; this.g = canvas.getContext('2d'); this.f = []; this.part = null; this.start = 0; this.i = -1; this.shown = 0; }
+  constructor(id, from, canvas, loop = false) { this.loop = loop; this.id = id; this.from = from; this.cv = canvas; this.g = canvas.getContext('2d'); this.f = []; this.part = null; this.start = 0; this.i = -1; this.shown = 0; }
   take(buf) {
     const v = new DataView(buf); if (buf.byteLength <= HEAD || v.getUint32(0) !== this.id) return; const t = v.getInt32(4), i = v.getUint16(8), n = v.getUint16(10); if (n > 40 || this.f.length > 200) return;
     if (i === 0) this.part = { t, d: [] }; if (this.part?.t !== t) return; this.part.d.push(buf.slice(HEAD)); if (this.part.d.length < n) return;
@@ -44,7 +51,8 @@ export class Player {
     if (!this.start && (this.f.length < 4 || !this.f[0].m)) return false; // gezeigte Bilder werden freigegeben, deshalb nur vor dem Start prüfen
     if (!this.start) { this.start = now; this.t0 = this.f[0].t; this.rate = Math.max(1, Math.min(1.6, (400 - this.t0) / Math.max(1500, left - 350))); }
     const t = this.t0 + (now - this.start) * this.rate; let i = this.i; while (i + 1 < this.f.length && this.f[i + 1].t <= t && this.f[i + 1].m) i++;
-    if (i !== this.i && i >= 0) { for (let k = Math.max(0, this.i); k < i; k++) { this.f[k].m?.close(); this.f[k].m = null; } this.i = i; const m = this.f[i].m; if (m) { if (this.cv.width !== m.width || this.cv.height !== m.height) { this.cv.width = m.width; this.cv.height = m.height; } this.g.drawImage(m, 0, 0); this.shown++; } }
+    if (i !== this.i && i >= 0) { if (!this.loop) for (let k = Math.max(0, this.i); k < i; k++) { this.f[k].m?.close(); this.f[k].m = null; } this.i = i; const m = this.f[i].m; if (m) { if (this.cv.width !== m.width || this.cv.height !== m.height) { this.cv.width = m.width; this.cv.height = m.height; } this.g.drawImage(m, 0, 0); this.shown++; } }
+    if (this.loop && t > this.f[this.f.length - 1].t + 900) { this.start = 0; this.i = -1; }
     this.hit = t > -60 && t < 350; return this.i >= 0;
   }
   close() { this.gone = true; for (const f of this.f) f.m?.close(); this.f = []; }
