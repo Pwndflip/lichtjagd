@@ -22,7 +22,7 @@ export class Identifier {
     let tr = this.tracks.map((t) => [iou(t.box, person.box), t]).sort((a, b) => b[0] - a[0])[0];
     tr = tr && tr[0] > 0.3 ? tr[1] : null;
     if (!tr) this.tracks.push(tr = { sum: {}, w: 0 });
-    tr.box = person.box; tr.at = now; if (person.sure) tr.sure = now;
+    tr.box = person.box; tr.at = now; tr.ev = (tr.ev || 0) * 0.65 + (person.sure ? 1 : person.pose && person.score > 0.4 ? 0.5 : 0); if (person.sure && (person.score > 0.7 || tr.ev >= 1.1)) tr.sure = now; // unklare Fälle müssen sich in mehreren Bildern bestätigen
     const known = others.filter((o) => o.samples?.length), open = others.filter((o) => !o.samples?.length);
     const scores = {}; let any = false;
     for (const o of known) { const s = best(person.sig, o.samples); if (s != null) { scores[o.id] = s; any = true; } }
@@ -32,7 +32,7 @@ export class Identifier {
     }
     if (!others.length) return { id: null, why: 'none' };
     // Echt ist nur, wer wie ein Mensch gebaut ist. Halb verdeckt zählt, wenn eben noch der ganze Mensch zu sehen war.
-    const top = Math.max(0, ...Object.values(scores)), real = person.sure || (now - (tr.sure ?? -1e9) < 1500 && person.score > 0.45) || (person.score > 0.6 && top > 0.85);
+    const top = Math.max(0, ...Object.values(scores)), real = (person.sure && (person.score > 0.7 || top > 0.8)) || tr.ev >= 1.1 || (now - (tr.sure ?? -1e9) < 1500 && person.score > 0.45) || (person.score > 0.6 && top > 0.85);
     if (!real) return { id: null, why: 'object' };
     const rank = tr.w ? known.map((o) => [tr.sum[o.id] / tr.w, o.id]).sort((a, b) => b[0] - a[0]) : [];
     const [a, b] = rank;

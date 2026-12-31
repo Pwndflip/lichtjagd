@@ -282,7 +282,7 @@ async function watch(run) {
     const on = !G.solo && vision.ready && video.videoWidth && S?.phase === 'play' && mine()?.alive; if (!on) { jobs = []; await nap(120); continue; }
     try {
       const j = cur = jobs.shift() || { t: performance.now(), q: scene.q.clone(), frame: vision.grab(video), shots: [] }, f = await j.frame;
-      if (f) { const r = await vision.analyze(f, [], !!j.gear, !!j.gear, j.shots.length && !j.gear ? track(j, f) : null); cur = null; if (run !== watchRun || !S) return; judge(j, r, f); }
+      if (f) { const r = await vision.analyze(f, [], !!j.gear, !!j.gear, j.shots.length && !j.gear ? track(j, f) : null, G.zoom, j.shots.length > 0); cur = null; if (run !== watchRun || !S) return; judge(j, r, f); }
     } catch (e) { console.warn(e); await nap(200); } cur = null;
     if (!jobs.length) await nap(Math.min(200, Math.max(20, vision.ms * 0.4)));
   }
@@ -304,7 +304,9 @@ function judge(j, r, f) {
     const ids = [...new Set(real.map(([, t]) => t.id).filter((i) => i && foe(i)))];
     if (j.gear === 'nade') j.shots[0].seen = ids; else if (ids.length) { toHost('hit', { hits: ids.map((id) => ({ id })), gear: j.gear }); toast(T('Geblendet: {0}', ids.map((x) => P()[x].name).join(', ')), 1200); } else toast(T('Niemand im Bild'), 1000); return;
   }
-  const at = (p, s, x, y) => { const [dx, dy] = drift(s.q, j.q, f.focal); let u = x * f.size + dx, v = y * f.size + dy; if (f.flat) [u, v] = [-v * cam.side, u * cam.side]; return zoneAt(p, 0.5 + u / f.w, 0.5 + v / f.h); };
+  const at = (p, s, x, y) => { const [dx, dy] = drift(s.q, j.q, f.focal); const hit = (a, b) => { let u = x * f.size + a + dx, v = y * f.size + b + dy; if (f.flat) [u, v] = [-v * cam.side, u * cam.side]; return zoneAt(p, 0.5 + u / f.w, 0.5 + v / f.h); };
+    const z = hit(0, 0); if (z || (s.pts?.length ?? 1) > 1) return z; // knapp daneben zählt als Streifschuss: gleicht Zittern und Bildverzug aus
+    const e = (f.size * 0.011) / Math.max(1, G.zoom * 0.7); for (const [a, b] of [[e, 0], [-e, 0], [0, e], [0, -e]]) if (hit(a, b)) return 'limb'; return null; };
   // Fadenkreuz und Name
   const now0 = { q: scene.sensor ? scene.q : j.q }, aim = real.find(([p]) => at(p, now0, 0, 0)), id = aim?.[1].id; E.cross.classList.toggle('on', !!(id && foe(id)));
   if (!sayT) E.name.textContent = aim ? (id ? P()[id]?.name || '' : aim[1].why === 'similar' ? T('Nicht eindeutig') : '') : '';

@@ -4,7 +4,7 @@ import { GRID, CODE } from './zone.js';
 import { FilesetResolver, ObjectDetector, PoseLandmarker } from '@mediapipe/tasks-vision';
 
 const DET = 320, POSE = 256;
-let det, pose, detCtx, poseCtx;
+let turn = 0, det, pose, detCtx, poseCtx;
 const canvas = (n) => {
   const c = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(n, n) : Object.assign(document.createElement('canvas'), { width: n, height: n });
   return c.getContext('2d', { willReadFrequently: true });
@@ -148,7 +148,7 @@ function inspect(img, iw, ih, box, points, focal) {
 const iou = (a, b) => { const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y); return w > 0 && h > 0 ? (w * h) / Math.min(a.w * a.h, b.w * b.h) : 0; };
 // img: ganzes Kamerabild. points: Schusspunkte als Abstand zur Bildmitte. full: ganzes Bild absuchen (Scan, Granate)
 // track: Personen aus dem Bild davor [x, y, w, h] in Bildpunkten, spart die Suche und halbiert die Wartezeit
-export function analyze({ img, w, h, focal, points = [], all = false, full = false, track = null }) {
+export function analyze({ img, w, h, focal, points = [], all = false, full = false, track = null, zoom = 1, deep = false }) {
   const t = performance.now(), cx = w / 2, cy = h / 2, sq = Math.min(w, h), max = Math.max(w, h), pad = sq * 0.08;
   points = [[cx, cy], ...points.map(([x, y]) => [cx + x, cy + y])];
   const near = (b) => points.some(([x, y]) => inside(b, x, y, 0.06) || (x > b.x - pad && x < b.x + b.w + pad && y > b.y - pad && y < b.y + b.h + pad));
@@ -162,16 +162,22 @@ export function analyze({ img, w, h, focal, points = [], all = false, full = fal
     if (boxes.length) { persons = look(boxes); seen = boxes.length; fast = true; if (!persons.every((p) => p.sure)) persons = null; }
   }
   if (!persons) {
-    fast = false; let boxes = detect(img, w, h, all || full ? max : sq);
-    if (!all && !full) {
-      const cut = (b) => near(b) && (h > w ? b.y < cy - sq * 0.47 || b.y + b.h > cy + sq * 0.47 : b.x < cx - sq * 0.47 || b.x + b.w > cx + sq * 0.47);
-      if (boxes.some(cut)) { const big = detect(img, w, h, max); boxes = boxes.map((b) => (cut(b) && big.find((g) => iou(g, b) > 0.6)) || b); } // Person ragt aus der Mitte heraus
+    fast = false; persons = [];
+    // Erst das ganze Bild, dann mit der Lupe: Weit entfernte Spieler sind sonst nur ein paar Bildpunkte groß.
+    // Beim Zielen mit Zoom gleich mit dem passenden Ausschnitt anfangen.
+    const wide = all || full ? max : sq, steps = all || full ? [max, sq] : zoom > 1.4 ? [Math.max(sq * 0.22, (sq / zoom) * 1.15), sq] : [sq, sq * 0.42, sq * 0.2], n = deep || all || full ? steps.length : 2;
+    if (!deep && !all && !full && zoom <= 1.4 && turn++ % 2) steps.splice(1, 1); // laufende Suche: Lupenstufen abwechselnd
+    let boxes = [];
+    for (let l = 0; l < Math.min(n, steps.length); l++) {
+      let more = detect(img, w, h, steps[l]); if (steps[l] < wide * 0.9) more = more.filter((b) => b.score > 0.45);
+      const half = steps[l] / 2, cut = (b) => near(b) && (b.x < cx - half * 0.96 && cx - half > 2 || b.x + b.w > cx + half * 0.96 && cx + half < w - 2 || b.y < cy - half * 0.96 && cy - half > 2 || b.y + b.h > cy + half * 0.96 && cy + half < h - 2);
+      if (steps[l] < max && more.some(cut)) { const big = detect(img, w, h, Math.min(max, steps[l] * 2)); more = more.map((b) => (cut(b) && big.find((g) => iou(g, b) > 0.6)) || b); } // Person ragt aus dem Ausschnitt heraus
+      more = more.filter((b) => !boxes.some((o) => iou(o, b) > 0.7 && o.score >= b.score)); if (!more.length) continue;
+      boxes = boxes.filter((o) => !more.some((b) => iou(o, b) > 0.7)).concat(more); seen = boxes.length;
+      persons = persons.filter((p) => boxes.some((b) => Math.abs(b.x / w - p.box[0]) < 1e-6 && Math.abs(b.y / h - p.box[1]) < 1e-6)).concat(look(more));
+      if (persons.some((p) => p.sure && (all || full ? false : p.zones[0]))) break;
     }
-    if (!boxes.some(near)) {                       // weit weg: nochmal mit Lupe
-      const far = detect(img, w, h, full ? sq : sq * 0.4).filter((b) => b.score > 0.5);
-      if (far.length) boxes = boxes.filter((b) => !far.some((f) => inside(b, f.x + f.w / 2, f.y + f.h / 2))).concat(far);
-    }
-    persons = look(boxes); seen = boxes.length;
+    persons = persons.sort((a, b) => b.sure - a.sure || b.score - a.score).slice(0, all ? 4 : 3);
   }
   persons.sort((a, b) => b.zones.filter(Boolean).length - a.zones.filter(Boolean).length || a.dist - b.dist);
   return { persons, seen, fast, ms: performance.now() - t };

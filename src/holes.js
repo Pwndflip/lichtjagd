@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { view } from './view.js';
 import { Tracker } from './tracker.js';
-const tr = new Tracker(), LONG = 320, F = 0.8 * LONG;
+const tr = new Tracker(), LONG = 400, F = 0.8 * LONG;
 let cv, g2, small, sg, lastTime = -1, qPrev = new THREE.Quaternion(), art = [], bits = [];
 const v = new THREE.Vector3(), qi = new THREE.Quaternion();
 
@@ -24,6 +24,7 @@ export const holes = {
   size(w, h) { const d = Math.min(devicePixelRatio, 1.6); cv.width = w * d; cv.height = h * d; },
   _dir(p, q) { return new THREE.Vector3((p.x - tr.w / 2) / F, -(p.y - tr.h / 2) / F, -1).normalize().applyQuaternion(q); },
   _proj(dir, q) { v.copy(dir).applyQuaternion(qi.copy(q).invert()); return v.z > -0.05 ? null : [tr.w / 2 + (F * v.x) / -v.z, tr.h / 2 - (F * v.y) / -v.z]; },
+  back: 0,
   grab(video, q, sensor) {
     const [vw, vh] = view.dims(video); if (!vw) return false; const k = LONG / Math.max(vw, vh), w = Math.round(vw * k), h = Math.round(vh * k);
     if (small.width !== w || small.height !== h) { small.width = w; small.height = h; tr.reset(); }
@@ -36,6 +37,9 @@ export const holes = {
       if (p.off) { const o = sensor && this._proj(p.dir, q); if (o && o[0] > 6 && o[1] > 6 && o[0] < w - 6 && o[1] < h - 6) { [p.x, p.y] = o; p.off = false; p.on = true; p.n = 0; p.seen = tr.refine(g, p, 14) ? now : 0; } }
       else if (p.on && p.tpl && now - p.seen > 300 && (p.n = (p.n || 0) + 1) % 5 === 0 && tr.refine(g, p, 14)) p.seen = now;
     }
+    // Nichts wiedergefunden, obwohl die Stelle im Bild sein müsste (man ist gelaufen): zwei Anker pro Bild im weiten Umkreis suchen
+    const lost = sensor ? tr.pts.filter((p) => !p.off && p.tpl && now - p.seen > 300 && p.x > 10 && p.y > 10 && p.x < w - 10 && p.y < h - 10) : [];
+    for (let i = 0; i < Math.min(2, lost.length); i++) { const p = lost[this.back++ % lost.length], old = [p.x, p.y]; if (tr.refine(g, p, 34) && p.q > 0.9) p.seen = now; else [p.x, p.y] = old; }
     tr.place(now); const used = new Set(tr.holes.flatMap((p) => p.ref.map((o) => o.a))); tr.holes = tr.holes.filter((p) => !p.dead); tr.pts = tr.pts.filter((p) => used.has(p)); return true;
   },
   // px, py: Schusspunkt als Anteil der kurzen Bildseite ab Bildmitte
@@ -56,7 +60,7 @@ export const holes = {
     const [vw, vh] = view.dims(video), z = Math.max(W / vw, H / vh) * zoom; g2.save(); g2.translate(W / 2 - (vw * z) / 2, H / 2 - (vh * z) / 2); view.draw(g2, video, vw * z, vh * z); g2.restore();
     for (const p of tr.holes) {
       const vis = !p.wait && !p.dead && now - p.seen < 250 && p.x > -20 && p.y > -20 && p.x < tr.w + 20 && p.y < tr.h + 20; p.a += ((vis ? 1 : 0) - p.a) * Math.min(1, dt * 18); if (p.a < 0.03) continue;
-      const s = p.size * k * 9, x = X(p), y = Y(p); g2.save(); g2.translate(x, y); g2.globalAlpha = p.a; g2.save(); g2.transform(p.m[0], p.m[2], p.m[1], p.m[3], 0, 0); g2.scale(1, p.flat); g2.save(); g2.rotate(p.turn); g2.drawImage(art[p.art], -s / 2, -s / 2, s, s); g2.restore();
+      const s = p.size * k * 11.3, x = X(p), y = Y(p); g2.save(); g2.translate(x, y); g2.globalAlpha = p.a; g2.save(); g2.transform(p.m[0], p.m[2], p.m[1], p.m[3], 0, 0); g2.scale(1, p.flat); g2.save(); g2.rotate(p.turn); g2.drawImage(art[p.art], -s / 2, -s / 2, s, s); g2.restore();
       const hot = 1 - (now - p.born) / 900; if (hot > 0) { const r = s * 0.42, gr = g2.createRadialGradient(0, 0, 0, 0, 0, r); gr.addColorStop(0, `rgba(255,190,90,${hot})`); gr.addColorStop(0.45, `rgba(255,90,20,${hot * 0.75})`); gr.addColorStop(1, 'rgba(255,90,20,0)'); g2.fillStyle = gr; g2.beginPath(); g2.arc(0, 0, r, 0, 7); g2.fill(); } g2.restore();
       const puff = (now - p.born) / 420; if (puff < 1) { g2.globalAlpha = p.a * (1 - puff) * 0.45; g2.fillStyle = '#d9d0c6'; g2.beginPath(); g2.arc(0, -s * 0.2 * puff, s * (0.25 + puff * 0.6), 0, 7); g2.fill(); } g2.restore();
     }

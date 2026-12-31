@@ -50,14 +50,14 @@ export class Tracker {
   }
   add(x, y, data = {}) {
     const p = { x, y, s: 1, r: 0, on: true, seen: performance.now(), ...data }, t = new Float32Array(TN * TN), e = this.prev ? this.sample(this.prev, x, y, 1, 0, t) : 0;
-    p.tpl = e > 45 ? t : null; p.e = e; p.ts = 1; p.tr = 0; this.pts.push(p); return p;
+    p.tpl = e > 32 ? t : null; p.e = e; p.ts = 1; p.tr = 0; this.pts.push(p); return p;
   }
   // Auffällige Stellen (Ecken) rund um den Einschlag suchen, gut verteilt
-  corners(x, y, rad, max, have) {
+  corners(x, y, rad, max, have, least = 900) {
     const g = this.prev, { w, h } = this, c = [], st = rad > 90 ? 6 : 4; if (!g) return [];
     for (let Y = Math.max(20, Math.round(y - rad)); Y < Math.min(h - 20, y + rad); Y += st) for (let X = Math.max(20, Math.round(x - rad)); X < Math.min(w - 20, x + rad); X += st) {
       let a = 0, b = 0, d = 0; for (let j = -4; j <= 4; j += 2) for (let i = -4; i <= 4; i += 2) { const o = (Y + j) * w + X + i, u = g[o + 1] - g[o - 1], v = g[o + w] - g[o - w]; a += u * u; b += u * v; d += v * v; }
-      const e = (a + d) / 2 - Math.sqrt(((a - d) / 2) ** 2 + b * b); if (e > 900) c.push([Math.sqrt(e) / (1 + Math.hypot(X - x, Y - y) / 45), X, Y]);
+      const e = (a + d) / 2 - Math.sqrt(((a - d) / 2) ** 2 + b * b); if (e > least) c.push([Math.sqrt(e) / (1 + Math.hypot(X - x, Y - y) / 45), X, Y]);
     }
     c.sort((p, q) => q[0] - p[0]); const out = [];
     for (const [, X, Y] of c) { if (out.length >= max) break; if (out.concat(have).every((o) => Math.hypot(o.x - X, o.y - Y) > 13)) out.push({ x: X, y: Y }); }
@@ -67,9 +67,9 @@ export class Tracker {
   stick(x, y, data = {}) {
     const p = { x, y, s: 1, r: 0, on: true, m: [1, 0, 0, 1], seen: performance.now(), ...data };
     const good = () => this.pts.filter((a) => a.tpl && a.on && !a.off && performance.now() - a.seen < 200).map((a) => [Math.hypot(a.x - x, a.y - y), a]).sort((a, b) => a[0] - b[0]);
-    if (this.prev) for (const [rad, need] of [[75, 9], [170, 5]]) {
+    if (this.prev) for (const [rad, need, least] of [[75, 9, 900], [170, 5, 900], [60, 4, 260], [250, 4, 260]]) { // zuletzt auch schwache Muster, zum Beispiel Raufaser
       const near = good().filter(([d]) => d < rad); if (near.length >= need) continue;
-      for (const c of this.corners(x, y, rad, need - near.length + 2, this.pts.filter((a) => a.on && !a.off))) { const a = this.add(c.x, c.y); if (!a.tpl) this.pts.pop(); }
+      for (const c of this.corners(x, y, rad, need - near.length + 2, this.pts.filter((a) => a.on && !a.off), least)) { const a = this.add(c.x, c.y); if (!a.tpl) this.pts.pop(); }
     }
     p.ref = good().slice(0, 12).map(([d, a]) => { a.used = performance.now(); return { a, x: a.x, y: a.y, s: a.s, r: a.r, w: Math.exp(-((d / 60) ** 2)) + 0.03 }; });
     p.x0 = x; p.y0 = y; this.holes.push(p); return p;
@@ -84,11 +84,18 @@ export class Tracker {
       }
       if (all.length >= 4) for (const o of all) { o.bad = v.includes(o) ? 0 : (o.bad || 0) + 1; } // Anker auf anderen Gegenständen fliegen raus
       if (M && (v.length < all.length * 0.45 || Math.hypot(M[4] - p.x, M[5] - p.y) > 45 && now - p.seen < 200)) M = null;
+      // Gegenprobe: jeder Anker einmal weggelassen. Springt das Loch dabei, ist die Lage unsicher und es wird lieber ausgeblendet.
+      if (M && v.length >= 3) { let far = 0; for (let i = 0; i < v.length; i++) { const q = this.solve(v.filter((_, k) => k !== i), p, v.length < 6); far = Math.max(far, Math.hypot(q[4] - M[4], q[5] - M[5])); } p.far = (p.far || 0) * 0.7 + far * 0.3; if (p.far > 3.5) M = null; }
       if (p.ref.some((o) => o.bad > 6)) p.ref = p.ref.filter((o) => !(o.bad > 6));
       if (M && v.length >= 3 && v.length < 6 && now - (p.fill || 0) > 120) { p.fill = now; this.more(p, M); }
       if (M && (v.length > 1 || p.ref.length < 3)) { p.m = M; p.x = M[4]; p.y = M[5]; p.seen = now; p.s = Math.sqrt(Math.abs(M[0] * M[3] - M[1] * M[2])) || 1; }
       else if (this.M && now - p.seen < 400) { const m = this.M, x = p.x, y = p.y; p.x = m.a * x - m.b * y + m.c; p.y = m.b * x + m.a * y + m.d; if (!p.ref.length) p.seen = Math.max(p.seen, m.n > 5 ? now : p.seen); }
       p.n = v.length;
+      // Steht das Loch sicher, verlorene Anker an der berechneten Stelle wiederfinden. So bleibt es auch nach langem Wegschauen fest.
+      if (p.seen === now && v.length >= 3) { const d = Math.sqrt(Math.abs(p.m[0] * p.m[3] - p.m[1] * p.m[2])) || 1, r = Math.atan2(p.m[2], p.m[0]); let k = 0;
+        for (let q = 0; q < p.ref.length && k < 3; q++) { const o = p.ref[p.turnRef = ((p.turnRef || 0) + 1) % p.ref.length], a = o.a; if (v.includes(o) || (a.on && !a.off && now - a.seen < 200) || a.try === now) continue; a.try = now; k++;
+          const X = o.x - p.x0, Y = o.y - p.y0, x = p.m[0] * X + p.m[1] * Y + p.x, y = p.m[2] * X + p.m[3] * Y + p.y; if (x < 14 || y < 14 || x > this.w - 14 || y > this.h - 14) continue;
+          const old = [a.x, a.y, a.s, a.r]; a.x = x; a.y = y; a.s = o.s * d; a.r = o.r + r; if (this.refine(this.prev, a, 6)) { a.on = true; a.off = false; a.seen = now; } else [a.x, a.y, a.s, a.r] = old; } }
     }
   }
   // Zu wenige Anker im Bild: neue dazunehmen und auf den Augenblick des Einschlags zurückrechnen
@@ -101,13 +108,13 @@ export class Tracker {
     if (p.ref.length > 24) p.ref = p.ref.filter((o) => o.a.on && !o.a.off).concat(p.ref.filter((o) => !o.a.on || o.a.off).slice(-10));
   }
   // Beste Abbildung alt -> neu um das Loch: 1 Anker Verschiebung, 2 bis 4 Drehung und Größe, ab 5 auch Schräge
-  solve(v, p) {
+  solve(v, p, stiff) {
     let W = 0, mx = 0, my = 0, nx = 0, ny = 0; for (const o of v) { W += o.w; mx += o.w * o.x; my += o.w * o.y; nx += o.w * o.a.x; ny += o.w * o.a.y; } mx /= W; my /= W; nx /= W; ny /= W;
     let a = 1, b = 0, xx = 0, xy = 0, yy = 0, ux = 0, uy = 0, vx = 0, vy = 0;
     for (const o of v) { const X = o.x - mx, Y = o.y - my, U = o.a.x - nx, V = o.a.y - ny, w = o.w / W; xx += w * X * X; xy += w * X * Y; yy += w * Y * Y; ux += w * U * X; uy += w * U * Y; vx += w * V * X; vy += w * V * Y; }
     if (v.length > 1 && xx + yy > 40) { a = (ux + vy) / (xx + yy); b = (vx - uy) / (xx + yy); } else { const o = v[0]; a = (o.a.s / o.s) * Math.cos(o.a.r - o.r); b = (o.a.s / o.s) * Math.sin(o.a.r - o.r); }
     let m = [a, -b, b, a]; const L = 300, det = (xx + L) * (yy + L) - xy * xy; // Schräge nur so weit, wie die Anker sie belegen
-    if (v.length >= 5 && xx * yy - xy * xy > 2e4) {
+    if (!stiff && v.length >= 5 && xx * yy - xy * xy > 2e4) {
       const p1 = ux - (m[0] * xx + m[1] * xy), p2 = uy - (m[0] * xy + m[1] * yy), q1 = vx - (m[2] * xx + m[3] * xy), q2 = vy - (m[2] * xy + m[3] * yy);
       m = [m[0] + (p1 * (yy + L) - p2 * xy) / det, m[1] + (p2 * (xx + L) - p1 * xy) / det, m[2] + (q1 * (yy + L) - q2 * xy) / det, m[3] + (q2 * (xx + L) - q1 * xy) / det];
     }
