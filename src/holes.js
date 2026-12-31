@@ -17,6 +17,7 @@ function crater(seed) { // Putz platzt ab, dunkles Loch, feine Risse
   ring(19, 0.14, 18); gr = g.createRadialGradient(-2, -3, 2, 0, 0, 21); gr.addColorStop(0, '#050404'); gr.addColorStop(0.7, '#0d0a09'); gr.addColorStop(1, '#3a322c'); g.fillStyle = gr; g.fill(); return c;
 }
 export const holes = {
+  get count() { return tr.holes.length; },
   tr,
   init(canvas) { cv = canvas; g2 = cv.getContext('2d'); small = document.createElement('canvas'); sg = small.getContext('2d', { willReadFrequently: true }); art = [1, 2, 3, 4, 5].map(crater); },
   turn() { tr.prev = null; for (const p of tr.pts) if (p.dir) p.off = true; else p.dead = true; tr.pts = tr.pts.filter((p) => !p.dead); }, // Bild wurde gedreht: Anker über die Richtung wiederfinden

@@ -1,9 +1,9 @@
 // Der Host entscheidet: Lebenspunkte, Abschüsse, Zeit. Alle anderen zeigen nur an.
-import { HP, RESPAWN, PROTECT, REGEN_AFTER, REGEN, MAX, WEAPONS, ZONE } from './rules.js';
+import { HP, RESPAWN, PROTECT, REGEN_AFTER, REGEN, MAX, WEAPONS, ZONE, LIVES, BOSS_HP, BOSS_HEAL, BOSS_KILLS, allies } from './rules.js';
 export class Host {
   constructor(net, me, emit, known = () => null) {
     this.known = known; this.n = Date.now(); this.net = net; this.emit = emit; this.sigs = {}; this.last = {}; this.k = 0; this.end = 0;
-    this.s = { phase: 'lobby', mode: 'ffa', mins: 5, left: 0, players: {}, host: me.id };
+    this.s = { phase: 'lobby', mode: 'ffa', mins: 5, left: 0, players: {}, host: me.id, cam: true }; this.turns = {};
     this.add(me); this.iv = setInterval(() => this.tick(), 500);
   }
   add({ id, name }) {
@@ -32,26 +32,43 @@ export class Host {
     else if (m.t === 'team' && this.s.phase === 'lobby') { P[m.from].team = m.team ? 1 : 0; this.push(); }
     else if (m.t === 'hit') this.hit(m);
   }
-  hit({ from, hits, gear, near, k }) {
+  hit({ from, hits, gear, near, k, hd }) {
     const P = this.s.players, now = Date.now(), a = P[from];
     // Die Bombe trifft jeden Gegner: volle Wucht, wer gerade in der Nähe war, sonst die halbe
     if (gear === 'nade') { const c = new Set(Array.isArray(near) ? near : []); hits = Object.keys(P).map((id) => ({ id, near: c.has(id) })); }
     if (this.s.phase !== 'play' || !a || (!a.alive && gear !== 'nade') || !Array.isArray(hits)) return;
     for (const { id, w, zone, n = 1, near: close } of hits.slice(0, MAX)) {
       const v = P[id]; if (!v || !v.alive || id === from || now < (v.safe || 0)) continue;
-      if (this.s.mode === 'team' && v.team === a.team) continue;
+      if (allies(this.s, a, v)) continue;
       if (gear === 'flash') { this.event({ k: 'flash', by: from, id }); continue; }
       const W = WEAPONS[w]; if (!W && gear !== 'nade') continue;
       const dmg = gear === 'nade' ? (close ? 200 : 100) : Math.round(W.dmg * (ZONE[zone] || 1) * Math.min(W.pellets || 1, Math.max(1, n)));
       v.hp = Math.max(0, v.hp - dmg); v.hurt = now;
       const kill = v.hp === 0;
-      if (kill) { v.alive = false; v.deaths++; v.back = now + RESPAWN; v.wait = RESPAWN; a.kills++; }
-      this.event({ k: 'hit', by: from, id, dmg, zone: zone || 'body', hp: v.hp, kill, gear, h: k });
+      if (kill) {
+        v.alive = false; v.deaths++; v.back = now + RESPAWN; v.wait = RESPAWN; a.kills++; if (a.boss && a.alive) a.hp = Math.min(a.max, a.hp + BOSS_HEAL);
+        if (this.s.mode === 'lms' && --v.lives <= 0) { v.out = true; v.gone = now; } if (v.boss) v.out = true;
+      }
+      this.event({ k: 'hit', by: from, id, dmg, zone: zone || 'body', hp: v.hp, kill, gear, h: k, hd });
     }
+    this.decide();
     this.push();
   }
+  // Ist die Runde vorzeitig entschieden?
+  decide() {
+    const s = this.s; if (s.phase !== 'play') return false; const on = Object.entries(s.players).filter(([, p]) => p.on), boss = on.find(([, p]) => p.boss); let win = null;
+    if (s.mode === 'lms') { const l = on.filter(([, p]) => !p.out); if (l.length <= 1) win = l[0]?.[0] || 'none'; }
+    if (s.mode === 'boss') { if (!boss || boss[1].out) win = 'hunters'; else if (on.length < 2 || boss[1].kills >= s.goal) win = 'boss'; }
+    if (!win) return false; s.win = win; s.phase = 'over'; this.end = Date.now() + 3500; return true; // kurz stehen lassen, damit man den letzten Treffer sieht
+  }
   start() {
-    for (const [id, p] of Object.entries(this.s.players)) { if (!p.on) { delete this.s.players[id]; continue; } Object.assign(p, { hp: HP, alive: true, kills: 0, deaths: 0, safe: 0, hurt: 0 }); }
+    const s = this.s;
+    for (const [id, p] of Object.entries(this.s.players)) { if (!p.on) { delete this.s.players[id]; continue; } Object.assign(p, { hp: HP, alive: true, kills: 0, deaths: 0, safe: 0, hurt: 0, max: HP, boss: false, out: false, gone: 0, lives: s.mode === 'lms' ? LIVES : 0 }); }
+    s.win = null; const ids = Object.keys(s.players);
+    if (s.mode === 'boss') { // reihum: wer am seltensten Boss war
+      const low = Math.min(...ids.map((i) => this.turns[i] || 0)), pool = ids.filter((i) => (this.turns[i] || 0) === low), b = pool[Math.floor(Math.random() * pool.length)], n = ids.length - 1;
+      this.turns[b] = low + 1; Object.assign(s.players[b], { boss: true, max: BOSS_HP * n, hp: BOSS_HP * n }); s.goal = BOSS_KILLS * n;
+    }
     this.s.phase = 'ready'; this.end = Date.now() + 6000; this.s.round = (this.s.round || 0) + 1; this.push();
   }
   lobby() { this.s.phase = 'lobby'; this.end = 0; this.push(); }
@@ -62,12 +79,14 @@ export class Host {
       p.on = now - (this.last[id] || 0) < 9000;
       if (!p.on && s.phase === 'lobby' && now - this.last[id] > 30000) delete s.players[id];
       if (s.phase !== 'play') continue;
-      if (!p.alive) { p.wait = Math.max(0, p.back - now); if (!p.wait) { p.alive = true; p.hp = HP; p.safe = now + PROTECT; this.event({ k: 'back', id }); } }
-      else if (p.hp < HP && now - (p.hurt || 0) > REGEN_AFTER) p.hp = Math.min(HP, p.hp + REGEN / 2);
+      if (!p.alive && p.out) p.wait = 0;
+      else if (!p.alive) { p.wait = Math.max(0, p.back - now); if (!p.wait) { p.alive = true; p.hp = p.max; p.safe = now + PROTECT; this.event({ k: 'back', id }); } }
+      else if (!p.boss && p.hp < HP && now - (p.hurt || 0) > REGEN_AFTER) p.hp = Math.min(HP, p.hp + REGEN / 2);
     }
+    if (this.decide()) this.push();
     if (this.end && now >= this.end) {
       if (s.phase === 'ready') { s.phase = 'play'; this.end = now + s.mins * 60000; for (const p of Object.values(s.players)) p.safe = 0; }
-      else if (s.phase === 'play') { s.phase = 'end'; this.end = 0; }
+      else if (s.phase === 'play' || s.phase === 'over') { if (!s.win && s.mode === 'boss') s.win = 'boss'; s.phase = 'end'; this.end = 0; }
       this.push(); this.k = 0; return;
     }
     if (++this.k % 2 || s.phase === 'play') this.push();

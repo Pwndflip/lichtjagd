@@ -79,6 +79,7 @@ export class Net {
       const o = new Uint8Array(12 + e.length); o.set(iv); o.set(e, 12); this.c.publish(this.topic, o, { qos });
     }).catch(() => {});
   }
+  clip(id) { return this.peers[id]?.clip; }
   direct(id) { return this.peers[id]?.dc?.readyState === 'open'; }
   _meet(m) { // jemand meldet sich über den Vermittler: direkte Leitung aufbauen
     let p = this.peers[m.from]; if (m.t === 'bye' || m.t === 'closed') { this._drop(m.from); delete this.peers[m.from]; return; }
@@ -87,7 +88,7 @@ export class Net {
     if (typeof RTCPeerConnection === 'undefined' || p.pc || m.t === 'rtc' || this.me > m.from || p.tries > 4 || Date.now() < p.next) return;
     p.tries++; this._offer(m.from, p).catch(() => this._drop(m.from));
   }
-  _drop(id) { const p = this.peers[id]; if (!p) return; clearTimeout(p.to); try { p.pc?.close(); } catch {} p.pc = p.dc = null; p.next = Date.now() + 4000 * (p.tries || 1); }
+  _drop(id) { const p = this.peers[id]; if (!p) return; clearTimeout(p.to); try { p.pc?.close(); } catch {} p.pc = p.dc = p.clip = null; p.next = Date.now() + 4000 * (p.tries || 1); }
   _pc(id, p) {
     const pc = p.pc = new RTCPeerConnection(ICE); clearTimeout(p.to); p.to = setTimeout(() => { if (p.pc === pc && p.dc?.readyState !== 'open') this._drop(id); }, 12000);
     pc.onconnectionstatechange = () => { if (p.pc === pc && ['failed', 'closed'].includes(pc.connectionState)) this._drop(id); }; return pc;
@@ -97,16 +98,17 @@ export class Net {
     dc.onmessage = (e) => { try { const m = JSON.parse(e.data); if (m.from === id) { p.at = Date.now(); this._got(m, true); } } catch (x) { console.warn(x); } };
     dc.onclose = () => { if (p.dc === dc) this._drop(id); };
   }
+  _film(id, p, dc) { dc.binaryType = 'arraybuffer'; p.clip = dc; dc.onmessage = (e) => { if (e.data instanceof ArrayBuffer) this.onclip?.(id, e.data); }; }
   async _sdp(pc) { if (pc.iceGatheringState !== 'complete') await new Promise((r) => { const t = setTimeout(r, 1500); pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); r(); } }); }); return { type: pc.localDescription.type, sdp: pc.localDescription.sdp }; }
   async _offer(id, p) {
-    const pc = this._pc(id, p); this._wire(id, p, pc.createDataChannel('spiel', { ordered: false }));
+    const pc = this._pc(id, p); this._wire(id, p, pc.createDataChannel('spiel', { ordered: false })); this._film(id, p, pc.createDataChannel('clip'));
     await pc.setLocalDescription(await pc.createOffer()); this.send('rtc', { to: id, d: await this._sdp(pc) });
   }
   async _signal(m) {
     const p = this.peers[m.from] ||= { tries: 0, next: 0, at: Date.now(), x: m.x };
     try {
       if (m.d?.type === 'offer') {
-        this._drop(m.from); const pc = this._pc(m.from, p); pc.ondatachannel = (e) => this._wire(m.from, p, e.channel);
+        this._drop(m.from); const pc = this._pc(m.from, p); pc.ondatachannel = (e) => (e.channel.label === 'clip' ? this._film(m.from, p, e.channel) : this._wire(m.from, p, e.channel));
         await pc.setRemoteDescription(m.d); await pc.setLocalDescription(await pc.createAnswer()); this.send('rtc', { to: m.from, d: await this._sdp(pc) });
       } else if (m.d?.type === 'answer' && p.pc?.signalingState === 'have-local-offer') await p.pc.setRemoteDescription(m.d);
     } catch (e) { console.warn('direkt', e?.message); this._drop(m.from); }

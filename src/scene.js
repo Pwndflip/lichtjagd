@@ -45,6 +45,7 @@ export const scene = {
     const me = (gun = new THREE.Group()); me.userData = { ...GUNS[k], k }; flash.position.copy(GUNS[k].muzzle); me.add(flash); hands.add(me); pose.down = 1; pose.kick = 0;
     load(k).then((m) => { if (gun !== me) return; me.add(m.g); me.userData.slide = m.slide; me.userData.pump = m.pump; pose.down = 1; }, () => {});
   },
+  jolt(n) { pose.down = Math.max(pose.down, 0.25 * n); },
   kick(n) { pose.kick = Math.min(1.6, pose.kick + n * 0.6); flash.visible = true; flash.userData.t = 0.05; flash.rotation.z = Math.random() * 6; flash.scale.setScalar(0.7 + n * 0.35); this.light.intensity = 3; if (gun.userData.pump) gun.userData.rack = 0.55; },
   reload(ms) { pose.reload = 1; pose.rl = ms / 1000; },
   size(w, h) { W = w; H = h; R.setPixelRatio(Math.min(devicePixelRatio, 1.6)); R.setSize(w, h, false); handCam.aspect = w / h; handCam.fov = w > h ? 46 : 62; handCam.updateProjectionMatrix(); },

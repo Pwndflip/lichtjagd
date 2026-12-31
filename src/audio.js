@@ -29,6 +29,7 @@ export const sfx = {
   hit() { tone(1250, 1250, 0.05, 0.22, 'triangle'); },
   head() { tone(1700, 1700, 0.05, 0.25, 'triangle'); tone(2300, 2300, 0.09, 0.22, 'triangle', 0.05); },
   kill() { [660, 880, 1320].forEach((f, i) => tone(f, f, 0.12, 0.25, 'triangle', i * 0.08)); },
+  shot() { noise(0.22, 0.9, 2600); tone(150, 38, 0.25, 0.8, 'sine'); tone(190, 60, 0.18, 0.35, 'sawtooth'); },
   hurt() { tone(190, 60, 0.22, 0.5, 'sawtooth'); noise(0.15, 0.5, 900); },
   dead() { tone(420, 45, 0.9, 0.45, 'sawtooth'); },
   back() { [392, 523, 784].forEach((f, i) => tone(f, f, 0.14, 0.22, 'triangle', i * 0.09)); },

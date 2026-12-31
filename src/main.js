@@ -3,6 +3,8 @@ import jsQR from 'jsqr';
 import { vision, camera } from './vision.js';
 import { zoneAt } from './zone.js';
 import { moving } from './motion.js';
+import { recorder, Player } from './clip.js';
+import { heading, yaw, turnTo } from './heading.js';
 import { Net, cleanCode } from './net.js';
 import { Host } from './host.js';
 import { view as cam } from './view.js';
@@ -11,7 +13,7 @@ import { holes } from './holes.js';
 import { Identifier, best } from './ident.js';
 import { T, TN, getLang, setLang, missing } from './i18n.js';
 import { sfx, buzz, unlock } from './audio.js';
-import { HP, COLORS, TEAMS, WEAPONS, ZONE } from './rules.js';
+import { HP, COLORS, TEAMS, WEAPONS, ZONE, MODES, allies, order } from './rules.js';
 
 const $ = (s) => document.querySelector(s), ui = $('#ui'), game = $('#game'), hud = $('#hud'), video = $('#video');
 const h = (tag, p = {}, ...kids) => {
@@ -82,7 +84,7 @@ async function join(raw) {
     ask(); hbT = setInterval(() => net?.send('hb', {}, 0), 3000);
   } catch { if (view === 'wait') { home(); toast(T('Keine Verbindung. Prüfe dein Internet und versuch es nochmal.'), 4500); } }
 }
-function wire() { S = null; sigs = {}; offered = new Set(); seq = 0; net.on = (m) => { if (host) { host.handle(m); if (m.t === 'join' && host.sigs[m.from]) sigs[m.from] = host.sigs[m.from]; } receive(m); }; net.status = (ok) => { if (!ok) toast(T('Verbindung weg, verbinde neu …'), 4000); else if (!host && net) net.send('join', { name: me.name }); }; }
+function wire() { S = null; sigs = {}; offered = new Set(); seq = 0; net.on = (m) => { if (host) { host.handle(m); if (m.t === 'join' && host.sigs[m.from]) sigs[m.from] = host.sigs[m.from]; } receive(m); }; net.onclip = (i, d) => { if (film && film.from === i) film.take(d); }; net.status = (ok) => { if (!ok) toast(T('Verbindung weg, verbinde neu …'), 4000); else if (!host && net) net.send('join', { name: me.name }); }; }
 function leaveNet() {
   attempt++; clearTimeout(joinT); clearInterval(hbT);
   if (host) { net?.send('closed'); host.close(); } else if (S && net) net.send('bye');
@@ -98,7 +100,7 @@ function receive(m) {
     const old = S; S = m.s; gotAt = performance.now(); offer();
     if (S.phase === 'lobby' && !['lobby', 'scan'].includes(view)) lobby();
     else if (S.phase === 'lobby' && view === 'lobby') { const k = lobbyKey(); if (k !== lobbyK) lobby(); }
-    else if (['ready', 'play'].includes(S.phase) && (view !== 'play' || old?.round !== S.round)) enter();
+    else if (['ready', 'play', 'over'].includes(S.phase) && (view !== 'play' || old?.round !== S.round)) enter();
     else if (S.phase === 'end' && view !== 'end') result();
     if (view === 'play') hudState(old);
   } else if (m.t === 'sig' && m.id && Array.isArray(m.samples)) { if (m.old && sigs[m.id]) return; sigs[m.id] = m.samples; if (!m.old || !scans[m.id]) keepScan(m.id, m.samples, m.at); if (view === 'lobby') lobby(); }
@@ -112,7 +114,7 @@ function receive(m) {
 }
 
 // ---------- Lobby ----------
-let lobbyK; const lobbyKey = () => JSON.stringify([S.mode, S.mins, Object.entries(P()).map(([i, p]) => [i, p.name, p.team, p.on, p.scan, !!sigs[i]])]);
+let lobbyK; const lobbyKey = () => JSON.stringify([S.mode, S.mins, S.cam, Object.entries(P()).map(([i, p]) => [i, p.name, p.team, p.on, p.scan, !!sigs[i]])]);
 function shade(sig) {
   if (!sig) return null; let i = 0; sig.forEach((v, j) => { if (v > sig[i]) i = j; });
   return i < 16 ? `hsl(${i * 22.5} 72% 48%)` : ['#17181a', '#6b6d70', '#b9bbbd', '#f7f7f5'][i - 16];
@@ -120,7 +122,7 @@ function shade(sig) {
 const alike = () => {
   const e = Object.entries(sigs).filter(([i]) => P()[i]), out = [];
   for (let a = 0; a < e.length; a++) for (let b = a + 1; b < e.length; b++) {
-    if (S.mode === 'team' && P()[e[a][0]].team === P()[e[b][0]].team) continue;
+    if (S.mode === 'team' && allies(S, P()[e[a][0]], P()[e[b][0]])) continue;
     const v = e[a][1].map((s) => best(s, e[b][1])).filter((x) => x != null); if (v.length && v.reduce((x, y) => x + y) / v.length > 0.93) out.push(T('{0} und {1}', P()[e[a][0]].name, P()[e[b][0]].name));
   } return out;
 };
@@ -140,10 +142,11 @@ function lobby() {
     ids.length > 1 && open.length > 0 && h('p', { cls: 'note' }, many ? T('Jeder muss einmal gescannt werden, egal von wem. So erkennt das Spiel an der Kleidung, wen du triffst.') : T('Scannt euch gegenseitig. Dann zählen Treffer auf andere Leute im Raum nicht.')),
     ids.some((i) => P()[i].scan && scans[i] && Date.now() - scans[i].at > 3 * 36e5) && h('p', { cls: 'note' }, T('Frühere Scans gelten weiter. Wer etwas anderes anhat, wird mit „Neu“ neu gescannt.')),
     twins.length > 0 && h('p', { cls: 'warn' }, T('{0} sehen sich zu ähnlich. Zieht etwas in einer anderen Farbe an und scannt neu.', twins.join(', '))),
-    seg(T('Modus'), [['ffa', T('Jeder gegen jeden')], ['team', T('Zwei Teams')]], S.mode, (v) => { host.s.mode = v; }),
+    h('div', { cls: 'modes' }, seg(T('Modus'), Object.entries(MODES).map(([k, m]) => [k, T(m.name)]), S.mode, (v) => { host.s.mode = v; }), h('p', { cls: 'note' }, T(MODES[S.mode].rule))),
     seg(T('Rundenzeit'), [3, 5, 10].map((m) => [m, T('{0} min', m)]), S.mins, (v) => { host.s.mins = v; }),
+    h('div', {}, seg(T('Kill-Cam'), [[true, T('An')], [false, T('Aus')]], S.cam !== false, (v) => { host.s.cam = v; }), h('p', { cls: 'note', style: 'margin-top:8px' }, T('Wer ausgeschaltet wird, sieht die letzten 10 Sekunden aus Sicht des Gegners. Dafür gehen kleine Kamerabilder verschlüsselt direkt an dieses eine Handy. Nichts davon wird gespeichert.'))),
     h('div', {}, h('p', { cls: 'label' }, T('Deine Waffe, dazu immer die Pistole')), gunPick()),
-    host ? h('button', { cls: 'btn', disabled: ids.length < 2 || !teamsOk || (many && open.length > 0) || (many && !P()[me.id].scan), onclick: () => host.start() }, ids.length < 2 ? T('Warte auf Mitspieler') : !teamsOk ? T('Beide Teams brauchen Spieler') : many && (open.length || !P()[me.id].scan) ? T('Erst alle scannen') : T('Runde starten'))
+    host ? h('button', { cls: 'btn', disabled: ids.length < MODES[S.mode].min || !teamsOk || (many && open.length > 0) || (many && !P()[me.id].scan), onclick: () => host.start() }, ids.length < 2 ? T('Warte auf Mitspieler') : ids.length < MODES[S.mode].min ? T('Braucht mindestens {0} Spieler', MODES[S.mode].min) : !teamsOk ? T('Beide Teams brauchen Spieler') : many && (open.length || !P()[me.id].scan) ? T('Erst alle scannen') : T('Runde starten'))
       : h('p', { cls: 'lead' }, T('{0} startet die Runde.', P()[S.host]?.name || T('Der Host'))));
   document.scrollingElement.scrollTop = y;
 }
@@ -221,7 +224,7 @@ function arm() { G.ammo = {}; for (const k of [primary, 'pistol']) G.ammo[k] = {
 function btn(cls, label, down, up) { const b = h('button', { cls, 'aria-label': label.length > 1 ? label : null }, h('span', {}, label)); b.addEventListener('pointerdown', (e) => { e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch {} unlock(); down(); }); if (up) for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(t, up); return b; }
 function buildHud() {
   E = {
-    hurt: h('div', { cls: 'veil hurt' }), out: h('div', { cls: 'veil out' }), scope: h('div', { cls: 'scope' }),
+    hurt: h('div', { cls: 'veil hurt' }), out: h('div', { cls: 'veil out' }), film: h('canvas', { cls: 'film', hidden: true }), scope: h('div', { cls: 'scope' }),
     cross: h('div', { cls: 'cross' }, svg('<svg viewBox="0 0 58 58"><path class="c" d="M29 4v11M29 43v11M4 29h11M43 29h11"/><circle cx="29" cy="29" r="1.8" fill="#fff"/><path class="mk" d="M15 15l7 7M43 15l-7 7M15 43l7-7M43 43l-7-7"/></svg>')),
     name: h('div', { cls: 'name' }), hint: h('div', { cls: 'hint', hidden: true }),
     hp: h('div', { cls: 'hp' }, h('b'), h('i', {}, h('u'))), clock: h('div', { cls: 'clock' }), feed: h('div', { cls: 'feed' }), mid: h('div', { cls: 'mid' }),
@@ -229,7 +232,7 @@ function buildHud() {
     ammo: btn('ammo', '', reload), aim: btn('r aim', T('Zielen'), () => { if (!G.reload) { G.ads = !G.ads; } }),
     fire: btn('r fire', T('Feuer'), () => { G.trigger = true; fire(); }, () => { G.trigger = false; }),
     swap: btn('swap', T('Wechseln'), () => setGun(G.w === 'pistol' ? primary : 'pistol')),
-    nade: btn('r nade', T('Granate'), () => throwGear('nade')), flashb: btn('r flashb', T('Blend'), () => throwGear('flash')), boom: h('div', { cls: 'veil boom' }), pick: h('div', { cls: 'pick', hidden: true }), white: h('div', { cls: 'veil white' }),
+    nade: btn('r nade', T('Granate'), () => throwGear('nade')), flashb: btn('r flashb', T('Blend'), () => throwGear('flash')), boom: h('div', { cls: 'veil boom' }), rec: h('div', { cls: 'rec', hidden: true }), dir: h('div', { cls: 'dir' }), pick: h('div', { cls: 'pick', hidden: true }), white: h('div', { cls: 'veil white' }),
   };
   E.mk = E.cross.querySelector('.mk'); hud.replaceChildren(...Object.values(E).filter((e) => e !== E.mk)); 
 }
@@ -240,7 +243,7 @@ async function enter() {
 }
 function begin() {
   ui.hidden = true; game.hidden = false; stage(); $('#gl').hidden = false; if (!scene.world) { scene.init($('#gl')); holes.init($('#holes')); } scene.clear(); holes.clear();
-  buildHud(); arm(); last = cur = null; for (const o of [spot, told]) for (const k in o) delete o[k]; G.on = true; G.zoom = 1; ident = new Identifier(); jobs = []; setGun(primary, true); resize();
+  hud.classList.remove('cam'); buildHud(); arm(); last = cur = null; recorder.clear(); endFilm(); for (const o of [spot, told, faced]) for (const k in o) delete o[k]; G.on = true; G.zoom = 1; ident = new Identifier(); jobs = []; setGun(primary, true); resize();
   const el = document.documentElement; if (!standalone && !ios && el.requestFullscreen && !document.fullscreenElement) el.requestFullscreen().then(() => screen.orientation?.lock?.('landscape')).catch(() => {}); else screen.orientation?.lock?.('landscape')?.catch?.(() => {});
   navigator.wakeLock?.request('screen').then((l) => { lock = l; }).catch(() => {});
   cancelAnimationFrame(loop); lastT = performance.now(); loop = requestAnimationFrame(tick); const r = ++watchRun; watch(r);
@@ -272,17 +275,17 @@ function throwGear(k) {
   // Bombe: fliegt kurz, trifft dann jeden Gegner. Wer mich eben gesehen hat oder von mir gesehen wurde, ist nah und bekommt die volle Wucht.
   setTimeout(() => {
     if (view !== 'play' || S?.phase !== 'play' || !G.on) return; const now = performance.now(), near = Object.keys(P()).filter((i) => s.seen?.includes(i) || now - (spot[i] ?? -1e9) < 15000);
-    sfx.boom(); buzz([60, 40, 120]); veil(E.boom, 0.45, 90); holes.shoot(video, scene.q, scene.sensor, [[0, 0]], 3.2, false); toHost('hit', { gear: 'nade', near, hits: [] });
+    sfx.boom(); buzz([60, 40, 120]); veil(E.boom, 0.45, 90); holes.shoot(video, scene.q, scene.sensor, [[0, 0]], 3.2, false); toHost('hit', { gear: 'nade', near, hits: [], hd: heading(scene.q) });
   }, 700);
 }
 // Eine Schleife prüft laufend Kamerabilder. Ein Schuss kommt sofort dran und wird an dem Bild geprüft,
 // das am nächsten an seinem Augenblick liegt. Die Handydrehung dazwischen wird herausgerechnet.
-let cur = null, wake = null, last = null; const learned = {}, spot = {}, told = {}, pace = {};
+let cur = null, wake = null, last = null; const faced = {}, learned = {}, spot = {}, told = {}, pace = {};
 let paceV = null; setInterval(() => { if (!net || view !== 'play' || S?.phase !== 'play') return; const v = moving(); if (v == null || (v === paceV && Math.random() < 0.7)) return; paceV = v; net.send('mv', { v }, 0, true); }, 300);
 const shotJob = (s) => ({ t: s.t, q: s.q, frame: vision.grab(video), shots: [s], gear: s.gear });
 function shoot(s) {
   if (!vision.ready) return toast(T('Erkennung lädt noch …'), 1200);
-  s.t = performance.now(); s.q = scene.q.clone(); const tol = scene.sensor ? 110 : 60, end = jobs[jobs.length - 1];
+  s.t = performance.now(); s.q = scene.q.clone(); s.hd = heading(s.q); const tol = scene.sensor ? 110 : 60, end = jobs[jobs.length - 1];
   if (s.gear) jobs.unshift(shotJob(s));
   else if (end && !end.gear && (s.t - end.t < tol || jobs.length > 1)) end.shots.push(s);
   else if (cur && !cur.gear && s.t - cur.t < tol) cur.shots.push(s);
@@ -312,7 +315,7 @@ function judge(j, r, f) {
   if (!r.persons.some((q) => q.up) && r.seen) cam.guess = !cam.guess;
   if (!G.on || !S || S.phase !== 'play') return; const [mx, my] = last ? drift(last.q, j.q, f.focal) : [0, 0], all = r.persons.map((p) => [p, ident.who(p, others(), j.t, f.flat ? [0, 0] : [mx / f.w, my / f.h])]), real = all.filter(([, t]) => t.why !== 'object'), now = performance.now();
   last = { t: j.t, q: j.q, w: f.w, h: f.h, persons: real.map(([p]) => p).filter((p) => p.sure) }; G.near = real.length ? now : 0;
-  for (const [, t] of real) if (t.id) { spot[t.id] = now; if (now - (told[t.id] || 0) > 2000) { told[t.id] = now; net?.send('see', { id: t.id }, 0); } }
+  for (const [, t] of real) if (t.id) { spot[t.id] = now; if (t.steady) faced[t.id] = [now, yaw(j.q)]; if (now - (told[t.id] || 0) > 2000) { told[t.id] = now; net?.send('see', { id: t.id }, 0); } }
   if (j.gear) {
     const ids = [...new Set(real.map(([, t]) => t.id).filter((i) => i && foe(i)))];
     if (j.gear === 'nade') j.shots[0].seen = ids; else if (ids.length) { toHost('hit', { hits: ids.map((id) => ({ id })), gear: j.gear }); toast(T('Geblendet: {0}', ids.map((x) => P()[x].name).join(', ')), 1200); } else toast(T('Niemand im Bild'), 1000); return;
@@ -331,15 +334,15 @@ function judge(j, r, f) {
     for (const [i, z] of by) {
       const [q, t] = real[i], p = t.id && P()[t.id];
       if (!p) { say(t.why === 'similar' ? T('Nicht eindeutig') : t.why === 'unscanned' ? T('Nicht gescannt') : T('Kein Mitspieler')); continue; }
-      if (S.mode === 'team' && p.team === mine().team) { say(T('{0} ist in deinem Team', p.name)); continue; }
+      if (allies(S, mine(), p)) { say(T('{0} ist in deinem Team', p.name)); continue; }
       if (!p.alive) { say(T('{0} ist schon raus', p.name)); continue; } if (p.prot) { say(T('{0} ist geschützt', p.name)); continue; }
       const zone = ['head', 'body', 'limb'].sort((a, b) => z.filter((x) => x === b).length - z.filter((x) => x === a).length)[0], w = WEAPONS[s.w];
-      G.lag = performance.now() - s.t; toHost('hit', { hits: [{ id: t.id, w: s.w, zone, n: z.length }] }); pop(Math.round(w.dmg * ZONE[zone] * z.length), zone === 'head'); mark(); sfx[zone === 'head' ? 'head' : 'hit'](); buzz(25);
+      G.lag = performance.now() - s.t; toHost('hit', { hits: [{ id: t.id, w: s.w, zone, n: z.length }], hd: s.hd }); pop(Math.round(w.dmg * ZONE[zone] * z.length), zone === 'head'); mark(); sfx[zone === 'head' ? 'head' : 'hit'](); buzz(25);
       learn(t, q);
     }
   }
 }
-const foe = (i) => { const p = P()[i]; return p?.alive && !p.prot && (S.mode !== 'team' || p.team !== mine().team); };
+const foe = (i) => { const p = P()[i]; return p?.alive && !p.prot && !allies(S, mine(), p); };
 // Mitlernen: Nach einem sicheren Treffer merkt sich das Spiel, wie der Gegner im Licht dieser Runde aussieht.
 // Geprüft wird immer gegen den echten Scan, nie gegen Gelerntes. So kann sich kein Fehler aufschaukeln, und nach der Runde ist alles vergessen.
 function learn(t, p) {
@@ -361,19 +364,37 @@ function event(e) {
     if (e.by === me.id && e.gear === 'nade') { pop(e.dmg); mark(); }
     if (e.id === me.id && e.gear === 'nade') { sfx.boom(); veil(E.boom, 0.95, 260); if (P()[e.by]) feed(...TN('Bombe von {0}', tag(e.by))); }
     if (e.id === me.id && !e.kill && e.h && felt.delete(e.h)) return;
-    if (e.id === me.id) { sfx[e.kill ? 'dead' : 'hurt'](); buzz(e.kill ? [90, 60, 220] : 110); veil(E.hurt, 1, 120); if (!e.kill && P()[e.by]) feed(...TN('{0} trifft dich', tag(e.by))); }
+    if (e.id === me.id) { struck(e.by, e.hd, e.kill); if (e.kill) died(e); if (!e.kill && P()[e.by]) feed(...TN('{0} trifft dich', tag(e.by))); }
+    if (e.kill && e.by === me.id && S.cam !== false) recorder.send(net?.clip(e.id), clipId(me.id, e.id));
     if (e.kill && P()[e.by]) { feed(...TN('{0} schaltet {1} aus', tag(e.by), tag(e.id))); if (e.by === me.id) { sfx.kill(); buzz([30, 40, 30]); const a = G.ammo[primary]; a.mags++; ammo(); center(T('Ausgeschaltet'), T('{0}, +1 Magazin', P()[e.id].name), 1500); } }
   } else if (e.k === 'flash' && e.id === me.id) { sfx.flash(); veil(E.white, 0.96, 1700); }
   else if (e.k === 'back' && e.id === me.id) { sfx.back(); arm(); setGun(primary, true); E.nade.disabled = E.flashb.disabled = false; }
 }
+// Getroffen: Knall, roter Blitz, Ruck und ein Bogen in die Richtung, aus der geschossen wurde (oben ist vorn)
+function struck(by, hd, kill) {
+  sfx.shot(); if (kill) sfx.dead(); buzz(kill ? [90, 60, 220] : 110); veil(E.hurt, 1, kill ? 300 : 170); if (scene.world) scene.jolt(1);
+  hud.animate?.([{ transform: 'translate(0,0)' }, { transform: `translate(${Math.random() < 0.5 ? -9 : 9}px,6px)` }, { transform: 'translate(4px,-4px)' }, { transform: 'translate(0,0)' }], { duration: 190 });
+  const f = faced[by], my = heading(scene.q); let a = null; // selbst gerade gesehen ist genauer als der Kompass
+  if (f && performance.now() - f[0] < 2500) a = turnTo(f[1] - yaw(scene.q)); else if (hd != null && my != null) a = turnTo(hd + 180 - my);
+  if (a == null) return; E.dir.style.transform = `rotate(${a}deg)`; E.dir.classList.remove('go'); void E.dir.offsetWidth; E.dir.classList.add('go'); G.dir = a;
+}
+// ---------- Kill-Cam ----------
+let film = null; const clipId = (a, b) => { let x = 7; for (const c of a + '>' + b + '#' + (S?.round || 0)) x = (Math.imul(x, 31) + c.charCodeAt(0)) >>> 0; return x; };
+function endFilm() { film?.close(); film = null; if (E.film) { E.film.hidden = E.rec.hidden = true; } }
+function died(e) { recorder.clear(); endFilm(); if (S.cam === false || e.by === me.id || !net?.direct(e.by)) return; film = new Player(clipId(e.by, me.id), e.by, E.film); }
+function filmTick(now) {
+  if (!film) return false; const m = mine(), wait = m?.out ? 10000 : Math.max(0, (m?.wait || 0) - (now - gotAt)); if (m?.alive && film.start) { endFilm(); return false; }
+  const on = film.frame(now, film.start ? 0 : wait || 10000); if (on && E.film.hidden) { E.film.hidden = E.rec.hidden = false; E.rec.textContent = T('Kill-Cam: {0}', P()[film.from]?.name || ''); } E.film.classList.toggle('hit', !!film.hit);
+  if (on && film.i === film.f.length - 1 && film.f[film.i].t > 200 && now - film.start > 11000) { endFilm(); return false; } return on;
+}
 // Treffer auf mich sofort spüren, noch bevor der Host ihn bestätigt
 function feel(m) {
-  const x = view === 'play' && S?.phase === 'play' && m.gear == null && m.hits?.find?.((q) => q.id === me.id), p = mine(), a = P()[m.from]; if (!x || !p?.alive || p.prot || !a?.alive || (S.mode === 'team' && a.team === p.team)) return;
-  felt.add(m.k); if (felt.size > 60) felt.clear(); sfx.hurt(); buzz(110); veil(E.hurt, 1, 120); feed(...TN('{0} trifft dich', tag(m.from)));
+  const x = view === 'play' && S?.phase === 'play' && m.gear == null && m.hits?.find?.((q) => q.id === me.id), p = mine(), a = P()[m.from]; if (!x || !p?.alive || p.prot || !a?.alive || allies(S, a, p)) return;
+  felt.add(m.k); if (felt.size > 60) felt.clear(); struck(m.from, m.hd); feed(...TN('{0} trifft dich', tag(m.from)));
 }
 let midT; function center(a, b, ms) { E.mid.replaceChildren(h('span', { cls: 'big', style: a.length > 3 ? 'font-size:52px' : null }, a), b || ''); clearTimeout(midT); if (ms) midT = setTimeout(() => E.mid.replaceChildren(), ms); }
-function hudState(old) { const m = mine(); if (!m || G.solo) return; setHp(m.hp); if (old?.phase === 'ready' && S.phase === 'play') { sfx.go(); buzz(120); center(T('Los!'), '', 900); } }
-function setHp(v) { v = Math.round(v); E.hp.firstChild.textContent = v; E.hp.querySelector('u').style.width = (v / HP) * 100 + '%'; E.hp.classList.toggle('low', v <= HP * 0.3); }
+function hudState(old) { const m = mine(); if (!m || G.solo) return; setHp(m.hp, m.max); if (old?.phase === 'ready' && S.phase === 'play') { sfx.go(); buzz(120); center(T('Los!'), '', 900); } }
+function setHp(v, max = HP) { v = Math.round(v); E.hp.firstChild.textContent = v; E.hp.querySelector('u').style.width = (v / max) * 100 + '%'; E.hp.classList.toggle('low', v <= max * 0.3); }
 const mmss = (ms) => { const s = Math.ceil(ms / 1000); return (s / 60 | 0) + ':' + String(s % 60).padStart(2, '0'); };
 let secs = -1;
 function tick(t) {
@@ -388,26 +409,35 @@ function tick(t) {
   if (G.solo) soloTick(dt, now);
   else if (S) {
     const l = left(), s = Math.ceil(l / 1000), m = mine();
-    if (S.phase === 'ready') { if (s !== secs && s > 0) { secs = s; sfx.beep(); center(String(s), S.mode === 'team' ? T('Verteilt euch, du bist in Team {0}', T(TEAMS[m.team].name)) : T('Verteilt euch')); } E.clock.textContent = ''; }
+    if (S.phase === 'ready') { if (s !== secs && s > 0) { secs = s; sfx.beep(); center(String(s), intro(m)); } E.clock.textContent = ''; }
+    else if (S.phase === 'over') { if (secs !== -2) { secs = -2; sfx.go(); center(verdict(), '', 0); } }
     else if (S.phase === 'play') {
-      const lead = S.mode === 'team' ? TEAMS.map((x, i) => T(x.name) + ' ' + Object.values(P()).filter((p) => p.team === i).reduce((a, p) => a + p.kills, 0)).join('  ') : T(m.kills === 1 ? '{0} Abschuss' : '{0} Abschüsse', m.kills);
+      const lead = S.mode === 'lms' ? T('{0} Leben, noch {1} Spieler', m.lives, Object.values(P()).filter((p) => p.on && !p.out).length) : S.mode === 'boss' ? (m.boss ? T('{0} von {1} Abschüssen', m.kills, S.goal) : T('Boss {0}: {1}', bossOf()?.name || '', Math.round(bossOf()?.hp || 0))) : S.mode === 'team' ? TEAMS.map((x, i) => T(x.name) + ' ' + Object.values(P()).filter((p) => p.team === i).reduce((a, p) => a + p.kills, 0)).join('  ') : T(m.kills === 1 ? '{0} Abschuss' : '{0} Abschüsse', m.kills);
       const key = mmss(l) + lead; if (key !== E.clock.k) { E.clock.k = key; E.clock.replaceChildren(mmss(l), h('small', {}, lead)); }
-      if (!m.alive) { G.ads = false; G.trigger = false; const r = Math.ceil(Math.max(0, m.wait - (performance.now() - gotAt)) / 1000); if (secs !== r) { secs = r; center(T('Raus'), T('Weiter in {0}', r)); } } else if (G.dead) E.mid.replaceChildren();
+      if (!m.alive) { G.ads = false; G.trigger = false; const r = Math.ceil(Math.max(0, m.wait - (performance.now() - gotAt)) / 1000); if (secs !== r) { secs = r; center(m.out ? T('Ausgeschieden') : T('Raus'), m.out ? T('Schau zu, wer gewinnt') : T('Weiter in {0}', r)); } } else if (G.dead) E.mid.replaceChildren();
       G.dead = !m.alive;
       if (!host && performance.now() - gotAt > 6000) say(T('Keine Verbindung zum Host'));
     }
-    E.out.style.opacity = alive ? 0 : 0.8; if (!alive) { E.cross.classList.remove('on'); if (!sayT) E.name.textContent = ''; }
+    const filmOn = filmTick(now); E.mid.classList.toggle('low', filmOn); hud.classList.toggle('cam', filmOn); E.out.style.opacity = alive ? 0 : filmOn ? 0 : 0.8; if (!alive) { E.cross.classList.remove('on'); if (!sayT) E.name.textContent = ''; }
   }
-  const pick = !G.solo && (S?.phase === 'ready' || (S?.phase === 'play' && !alive)); if (E.pick.hidden === pick) { E.pick.hidden = !pick; if (pick) E.pick.replaceChildren(T('Waffe wechseln'), gunPick(true, () => { arm(); setGun(primary, true); })); }
+  const pick = !G.solo && (S?.phase === 'ready' || (S?.phase === 'play' && !alive && !mine()?.out)); if (E.pick.hidden === pick) { E.pick.hidden = !pick; if (pick) E.pick.replaceChildren(T('Waffe wechseln'), gunPick(true, () => { arm(); setGun(primary, true); })); }
   holes.frame(dt, video, scene.q, scene.sensor, G.zoom, w, hh);
   scene.frame(dt, { ads: G.ads, solo: G.solo, onShot: droneAct, hide: sc || !alive });
+  if (!G.solo && S?.phase === 'play' && alive && S.cam !== false && Object.keys(P()).length > 1) recorder.take(video, [holes.count ? $('#holes') : null, sc ? null : $('#gl')], G.zoom, w, hh, E.cross.classList.contains('on'));
+}
+const bossOf = () => Object.values(P()).find((p) => p.boss);
+const intro = (m) => (S.mode === 'team' ? T('Verteilt euch, du bist in Team {0}', T(TEAMS[m.team].name)) : S.mode === 'boss' ? (m.boss ? T('Du bist der Boss. Alle gegen dich!') : T('{0} ist der Boss. Schaltet ihn zusammen aus!', bossOf()?.name || '')) : S.mode === 'lms' ? T('Du hast 3 Leben. Der Letzte gewinnt.') : T('Verteilt euch'));
+// Wer hat gewonnen? Aus meiner Sicht formuliert
+function verdict() {
+  const r = Object.entries(P()).sort(order(S)), m = mine(), [a, b] = r;
+  if (S.mode === 'boss') return (S.win === 'boss') === !!m?.boss ? T('Gewonnen') : T('Verloren');
+  if (S.mode === 'team') { const k = [0, 1].map((i) => r.filter(([, p]) => p.team === i).reduce((s, [, p]) => s + p.kills, 0)); return k[0] === k[1] ? T('Unentschieden') : k[m.team] > k[1 - m.team] ? T('Gewonnen') : T('Verloren'); }
+  const lead = S.win && S.win !== 'none' ? S.win : b && !order(S)(a, b) ? null : a?.[0]; return !lead ? T('Unentschieden') : lead === me.id ? T('Gewonnen') : T('{0} gewinnt', P()[lead]?.name || '');
 }
 function result() {
-  stopLoop(); jobs = []; sfx.kill(); for (const k in learned) delete learned[k]; if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-  const r = Object.entries(P()).sort((a, b) => b[1].kills - a[1].kills || a[1].deaths - b[1].deaths); let title;
-  if (S.mode === 'team') { const k = [0, 1].map((i) => r.filter(([, p]) => p.team === i).reduce((a, [, p]) => a + p.kills, 0)); title = k[0] === k[1] ? T('Unentschieden') : k[mine().team] > k[1 - mine().team] ? T('Gewonnen') : T('Verloren'); }
-  else title = r[0][0] === me.id && r[0][1].kills > (r[1]?.[1].kills ?? -1) ? T('Gewonnen') : r[1] && r[0][1].kills === r[1][1].kills ? T('Unentschieden') : T('{0} gewinnt', r[0][1].name);
-  show('rank', h('h1', {}, title), h('ul', { cls: 'players' }, r.map(([i, p]) => h('li', {}, h('span', { cls: 'bib', style: 'background:' + color(p) }, String(p.num)), h('div', { cls: 'who' }, h('b', {}, i === me.id ? T('{0} (du)', p.name) : p.name), h('small', {}, T('{0}× ausgeschaltet', p.deaths))), h('span', { cls: 'pts' }, String(p.kills))))),
+  stopLoop(); endFilm(); recorder.clear(); jobs = []; sfx.kill(); for (const k in learned) delete learned[k]; if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  const r = Object.entries(P()).sort(order(S)), title = verdict();
+  show('rank', h('h1', {}, title), h('ul', { cls: 'players' }, r.map(([i, p]) => h('li', {}, h('span', { cls: 'bib', style: 'background:' + color(p) }, String(p.num)), h('div', { cls: 'who' }, h('b', {}, i === me.id ? T('{0} (du)', p.name) : p.name), h('small', {}, T('{0}× ausgeschaltet', p.deaths) + (S.mode === 'lms' ? ', ' + T('{0} Leben übrig', Math.max(0, p.lives || 0)) : p.boss ? ', ' + T('Boss') : ''))), h('span', { cls: 'pts' }, String(p.kills))))),
     h('div', {}, h('p', { cls: 'label' }, T('Deine Waffe für die nächste Runde')), gunPick()),
     host ? h('button', { cls: 'btn', onclick: () => host.start() }, T('Nochmal')) : h('p', { cls: 'lead' }, T('{0} startet die nächste Runde.', P()[S.host]?.name || T('Der Host'))), host && h('button', { cls: 'btn line', onclick: () => host.lobby() }, T('Zur Lobby')), h('button', { cls: 'link', onclick: home }, T('Raum verlassen'))); view = 'end';
 }
@@ -450,5 +480,5 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') { // neue Ve
   const had = navigator.serviceWorker.controller; navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && view === 'home') location.reload(); });
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
-if (['localhost', '127.0.0.1'].includes(location.hostname)) window.LJ = { learned, pace, shots: () => jobs.length, spot, missing, holes, G, scene, vision, get S() { return S; }, get sigs() { return sigs; }, get host() { return host; }, get view() { return view; }, get net() { return net; } };
+if (['localhost', '127.0.0.1'].includes(location.hostname)) window.LJ = { recorder, get film() { return film; }, learned, pace, shots: () => jobs.length, spot, missing, holes, G, scene, vision, get S() { return S; }, get sigs() { return sigs; }, get host() { return host; }, get view() { return view; }, get net() { return net; } };
 home();
