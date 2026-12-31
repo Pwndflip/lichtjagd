@@ -14,7 +14,7 @@ import { scene } from './scene.js';
 import { holes } from './holes.js';
 import { Identifier, best } from './ident.js';
 import { T, TN, getLang, setLang, missing } from './i18n.js';
-import { sfx, buzz, unlock } from './audio.js';
+import { played, buf, sfx, buzz, unlock } from './audio.js';
 import { HP, COLORS, TEAMS, WEAPONS, ZONE, MODES, allies, order } from './rules.js';
 
 const $ = (s) => document.querySelector(s), ui = $('#ui'), game = $('#game'), hud = $('#hud'), video = $('#video');
@@ -63,7 +63,7 @@ function home(given) {
       ? h('button', { cls: 'link', onclick: async () => { installEvt.prompt(); await installEvt.userChoice; installEvt = null; home(); } }, T('Zum Startbildschirm hinzufügen'))
       : h('p', { cls: 'note' }, h('b', {}, T('Als App: ')), ios ? T('Auf Teilen tippen, dann „Zum Home-Bildschirm“.') : T('Im Browsermenü „Zum Startbildschirm hinzufügen“ wählen.'))),
     h('p', { cls: 'note' }, T('Spielt drinnen oder im eigenen Garten, nur mit Leuten, die mitmachen. Nicht rennen, auf Stufen und Möbel achten. Es gibt helle Lichtblitze.')),
-    h('a', { cls: 'link', href: 'credits.html' }, T('Waffenmodelle: Quellen')));
+    h('a', { cls: 'link', href: 'credits.html' }, T('Waffenmodelle und Sounds: Quellen')));
 }
 function board() {
   const m = stats.get(me.id), n = nextRank(m), line = (s) => [T(s.rounds === 1 ? '{0} Runde' : '{0} Runden', s.rounds), T(s.wins === 1 ? '{0} Sieg' : '{0} Siege', s.wins), T(s.kills === 1 ? '{0} Abschuss' : '{0} Abschüsse', s.kills), quote(s) == null ? null : T('{0} % getroffen', quote(s)), s.solo ? T('{0} Punkte allein', s.solo) : null].filter(Boolean).join(', ');
@@ -263,10 +263,10 @@ function begin() {
 }
 function stopLoop() { G.on = false; watchRun++; cancelAnimationFrame(loop); lock?.release?.().catch(() => {}); lock = null; }
 let quitT = 0; function quit() { if (performance.now() - quitT > 2500) { quitT = performance.now(); return toast(T('Nochmal tippen zum Beenden'), 2300); } if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); if (view === 'solo') soloPay(); home(); }
-function setGun(k, force) { if (G.w === k && !force) return; G.w = k; G.reload = 0; G.ads = false; G.next = performance.now() + 350; scene.weapon(k); sfx.ready(); ammo(); }
+function setGun(k, force) { if (G.w === k && !force) return; G.w = k; G.reload = 0; G.ads = false; G.next = performance.now() + 350; scene.weapon(k); sfx.ready(k); ammo(); }
 function ammo() { const a = A(), w = W(); E.ammo.replaceChildren(h('b', {}, String(a.n)), h('small', {}, ' / ' + (w.inf ? '∞' : a.mags * w.mag)), h('br'), h('small', {}, G.reload ? T('Lädt …') : a.n === 0 ? (w.inf || a.mags ? T('Nachladen') : T('Leer')) : T(w.name))); const lo = a.n <= w.mag / 4; E.ammo.classList.toggle('low', lo); E.am.className = 'am' + (G.reload ? '' : lo ? ' low' : ' off'); E.am.textContent = G.reload ? T('Lädt …') : a.n ? String(a.n) : w.inf || a.mags ? T('Nachladen') : T('Leer');
   E.ammo.style.setProperty('--n', G.reload ? 0 : a.n / w.mag); }
-function reload() { const w = W(), a = A(); if (G.reload || a.n === w.mag || !playing()) return; if (!w.inf && !a.mags) { sfx.empty(); return setGun('pistol'); } G.reload = performance.now() + w.reload; G.ads = false; scene.reload(w.reload); sfx.reload(); ammo(); }
+function reload() { const w = W(), a = A(); if (G.reload || a.n === w.mag || !playing()) return; if (!w.inf && !a.mags) { sfx.empty(); return setGun('pistol'); } G.reload = performance.now() + w.reload; G.ads = false; scene.reload(w.reload); sfx.reload(G.w, w.reload); ammo(); }
 const rnd = (s) => { const a = Math.random() * 6.283, r = Math.sqrt(Math.random()) * s; return [Math.cos(a) * r, Math.sin(a) * r]; };
 function fire() {
   const now = performance.now(), w = W(), a = A(); if (!playing() || G.reload || now < (G.next || 0)) return;
@@ -386,8 +386,8 @@ function event(e) {
   } else if (e.k === 'flash' && e.id === me.id) { sfx.flash(); veil(E.white, 0.96, 1700); }
   else if (e.k === 'back' && e.id === me.id) { sfx.back(); arm(); setGun(primary, true); E.nade.disabled = E.flashb.disabled = false; }
 }
-function bang(kill) {
-  sfx.shot(); if (kill) sfx.dead(); buzz(kill ? [90, 60, 220] : 110); veil(E.hurt, 1, kill ? 300 : 170); if (scene.world) scene.jolt(1);
+function bang(kill, laser) {
+  sfx[laser ? 'laser' : 'shot'](); if (kill) sfx.dead(); buzz(kill ? [90, 60, 220] : 110); veil(E.hurt, 1, kill ? 300 : 170); if (scene.world) scene.jolt(1);
   hud.animate?.([{ transform: 'translate(0,0)' }, { transform: `translate(${Math.random() < 0.5 ? -9 : 9}px,6px)` }, { transform: 'translate(4px,-4px)' }, { transform: 'translate(0,0)' }], { duration: 190 });
 }
 // Getroffen: Knall, roter Blitz, Ruck und ein Bogen in die Richtung, aus der geschossen wurde (oben ist vorn)
@@ -436,7 +436,7 @@ const mmss = (ms) => { const s = Math.ceil(ms / 1000); return (s / 60 | 0) + ':'
 let secs = -1;
 function tick(t) {
   loop = requestAnimationFrame(tick); const dt = Math.min(0.05, (t - lastT) / 1000); lastT = t; const now = performance.now();
-  if (G.reload && now >= G.reload) { const w = W(), a = A(); G.reload = 0; a.n = w.mag; if (!w.inf) a.mags--; sfx.ready(); ammo(); }
+  if (G.reload && now >= G.reload) { const w = W(), a = A(); G.reload = 0; a.n = w.mag; if (!w.inf) a.mags--; sfx.ready(G.w); ammo(); }
   if (G.trigger && W().auto) fire(); if (G.low && playing() && now - (G.beatAt || 0) >= G.beat) { G.beatAt = now; sfx.heart(); buzz(30); }
   const z = G.ads ? W().zoom : 1; G.zoom += (z - G.zoom) * (1 - Math.exp(-dt * 16)); cam.video(video, G.zoom);
   const sc = G.ads && G.w === 'sniper'; E.scope.style.display = sc ? 'block' : 'none'; E.aim.classList.toggle('on', G.ads);
@@ -519,11 +519,11 @@ function soloTick(dt, now) {
 // Rangpunkte: einer je zwei Drohnen, höchstens 30 pro Spiel, damit echte Runden mehr zählen
 function soloPay() { if (G.paid) return 0; G.paid = true; const n = Math.min(30, Math.floor(G.score / 200)); if (n) stats.add(me.id, me.name, { solo: n }); return n; }
 function soloShot(pts, w) { const by = new Map(); for (const [x, y] of pts) { const d = scene.ray(...onScreen(x, y)); if (d) by.set(d, (by.get(d) || 0) + 1); } for (const [d, n] of by) hurtDrone(d, w.dmg * n); }
-function hurtDrone(d, n, force) { if (!force && scene.guarded(d)) { sfx.clank(); scene.burst(d.g.position, '#3ec6ff', 8, 0.5); return say(T('Schild')); } d.hp -= n; pop(n); mark(); sfx.hit(); if (d.hp <= 0) { scene.kill(d); sfx.boom(); G.score += d.boss ? 500 : 100; if (!scene.drones.length) G.calm = performance.now() + 1800; } else scene.burst(d.g.position, '#ffffff', 6, 0.5); }
+function hurtDrone(d, n, force) { if (!force && scene.guarded(d)) { sfx.clank(); scene.burst(d.g.position, '#3ec6ff', 8, 0.5); return say(T('Schild')); } d.hp -= n; pop(n); mark(); sfx.metal(); if (d.hp <= 0) { scene.kill(d); sfx.droneBoom(); G.score += d.boss ? 500 : 100; if (!scene.drones.length) G.calm = performance.now() + 1800; } else scene.burst(d.g.position, '#ffffff', 6, 0.5); }
 function droneAct(k, d) {
   if (view !== 'solo' || G.hp <= 0) return; if (k === 'charge') return sfx.charge(); if (k === 'dive') { sfx.dive(); say(T('Achtung!')); return; }
   const boom = k === 'ram', p = d.g.position, a = turnTo((Math.atan2(p.x, -p.z) * 180) / Math.PI - yaw(scene.q)); if (boom) { scene.kill(d); sfx.boom(); veil(E.boom, 0.8, 160); if (!scene.drones.length) G.calm = performance.now() + 1800; }
-  G.hp = Math.max(0, G.hp - d.dmg * (boom ? 2 : 1)); setHp(G.hp); bang(!G.hp); arc(a);
+  G.hp = Math.max(0, G.hp - d.dmg * (boom ? 2 : 1)); setHp(G.hp); bang(!G.hp, !boom); arc(a);
   if (!G.hp) { const got = soloPay(), top = Math.max(+store.get('lj-top') || 0, G.score), neu = G.score > (+store.get('lj-top') || 0); store.set('lj-top', top); voice.read(neu ? T('Neuer Rekord') : T('Du bist raus'), true); setTimeout(() => { if (view !== 'solo') return; if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); scene.clear(); show('rank', h('h1', {}, T('{0} Punkte', G.score)), h('p', { cls: 'lead' }, neu ? T('Welle {0}. Neuer Rekord!', G.wave) : T('Welle {0}. Dein Rekord: {1}', G.wave, top)), h('p', { cls: 'note' }, T(got === 1 ? '{0} Punkt für deinen Rang: {1}' : '{0} Punkte für deinen Rang: {1}', got, T(rank(stats.get(me.id))))), h('button', { cls: 'btn', onclick: solo }, T('Nochmal')), h('button', { cls: 'btn line', onclick: home }, T('Zum Menü'))); }, 1100); }
 }
 
@@ -542,5 +542,5 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') { // neue Ve
   const had = navigator.serviceWorker.controller; navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && view === 'home') location.reload(); });
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
-if (['localhost', '127.0.0.1'].includes(location.hostname)) window.LJ = { recorder, stats, said, get best() { return best1; }, get film() { return film; }, learned, pace, shots: () => jobs.length, spot, missing, holes, G, scene, vision, get S() { return S; }, get sigs() { return sigs; }, get host() { return host; }, get view() { return view; }, get net() { return net; } };
+if (['localhost', '127.0.0.1'].includes(location.hostname)) window.LJ = { played, buf, recorder, stats, said, get best() { return best1; }, get film() { return film; }, learned, pace, shots: () => jobs.length, spot, missing, holes, G, scene, vision, get S() { return S; }, get sigs() { return sigs; }, get host() { return host; }, get view() { return view; }, get net() { return net; } };
 home();

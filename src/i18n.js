@@ -2,7 +2,7 @@
 const TR = {
   'Dein Name': 'Adın', 'So sehen dich die anderen': 'Diğerleri seni böyle görür', 'Raumcode': 'Oda kodu',
   'Lasertag mit der Handykamera. Ziele auf deine Freunde und drück ab.': 'Telefon kamerasıyla lazer savaşı. Arkadaşlarına nişan al ve ateş et.',
-  'Waffenmodelle: Quellen': 'Silah modelleri: kaynaklar', 'Raum öffnen': 'Oda aç', 'Mitspielen': 'Katıl', 'Allein gegen Drohnen': 'Tek başına dronlara karşı',
+  'Waffenmodelle und Sounds: Quellen': 'Silah modelleri ve sesler: kaynaklar', 'Raum öffnen': 'Oda aç', 'Mitspielen': 'Katıl', 'Allein gegen Drohnen': 'Tek başına dronlara karşı',
   'Zum Startbildschirm hinzufügen': 'Ana ekrana ekle', 'Als App: ': 'Uygulama olarak: ',
   'Auf Teilen tippen, dann „Zum Home-Bildschirm“.': 'Paylaş simgesine, ardından “Ana Ekrana Ekle”ye dokun.',
   'Im Browsermenü „Zum Startbildschirm hinzufügen“ wählen.': 'Tarayıcı menüsünden “Ana ekrana ekle”yi seç.',
